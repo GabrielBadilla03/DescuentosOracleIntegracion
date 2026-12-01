@@ -2,13 +2,14 @@ using System.Globalization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using TomaFisica.Data;
 using TomaFisica.ModelsTomaFis;
 
 namespace TomaFisica.Controllers;
 
 [Authorize]
-public class ConteoTomaFisicaController : Controller
+public partial class ConteoTomaFisicaController : Controller
 {
     private const string LotePredeterminado = "001";
     private readonly TomaFisDbContext _context;
@@ -640,6 +641,10 @@ public class ConteoTomaFisicaController : Controller
         try
         {
             using var comando = conexion.CreateCommand();
+            // Al sincronizar offline este método también se usa dentro de una
+            // transacción Oracle; el comando debe asociarse a esa transacción.
+            if (_context.Database.CurrentTransaction is { } transaccionActual)
+                comando.Transaction = transaccionActual.GetDbTransaction();
             comando.CommandText = @"
                 SELECT BATCH, FECHA
                 FROM (
