@@ -1,0 +1,187 @@
+/* Almacenamiento local de Conteo Toma Física. Sólo se usa en este origen HTTPS.
+ * Nunca se borran pendientes al cerrar sesión ni tras errores de sincronización. */
+(function () {
+    'use strict';
+    const NAME = 'toma-fisica-offline-v1';
+    const VERSION = 1;
+    function request(req) {
+        return new Promise((resolve, reject) => {
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error || new Error('Error de almacenamiento local.'));
+        });
+    }
+    function terminado(tx) {
+        return new Promise((resolve, reject) => {
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error || new Error('No se pudo guardar localmente.'));
+            tx.onerror = () => reject(tx.error || new Error('Error de IndexedDB.'));
+        });
+    }
+    let apertura;
+    function abrir() {
+        if (!('indexedDB' in window)) return Promise.reject(new Error('Este navegador no admite IndexedDB.'));
+        if (!apertura) apertura = new Promise((resolve, reject) => {
+            const r = indexedDB.open(NAME, VERSION);
+            r.onupgradeneeded = () => {
+                const db = r.result;
+                if (!db.objectStoreNames.contains('preparaciones'))
+                    db.createObjectStore('preparaciones', {keyPath:'clave'});
+                if (!db.objectStoreNames.contains('conteos')) {
+                    const store = db.createObjectStore('conteos', {keyPath:'idOperacion'});
+                    store.createIndex('por_preparacion', 'clave', {unique:false});
+                    store.createIndex('por_fila', 'claveFila', {unique:true});
+                }
+            };
+            r.onsuccess = () => {
+                r.result.onversionchange = () => r.result.close();
+                resolve(r.result);
+            };
+            r.onerror = () => reject(r.error || new Error('No se puede abrir la base local.'));
+            r.onblocked = () => reject(new Error('Cierre las otras pestañas de Conteo Offline y reintente.'));
+        }).catch(e => { apertura = null; throw e; });
+        return apertura;
+    }
+    function clave(snapshot) {
+        return [snapshot.usuario, snapshot.cia, snapshot.sucursal,
+            snapshot.secuencia, snapshot.modo].map(x => String(x ?? '').trim().toUpperCase()).join('|');
+    }
+    function filaKey(prep, localiza, articulo) {
+        return [prep, String(localiza).trim().toUpperCase(),
+            String(articulo).trim().toUpperCase()].join('|');
+    }
+    async function guardarPreparacion(s) {
+        if (!s || s.ok !== true || s.version !== 1 ||
+            !s.secuencia || !['1','2','3'].includes(String(s.modo)) ||
+            !s.usuario || !s.cia || !s.sucursal || !Array.isArray(s.articulos) ||
+            !Array.isArray(s.localizaciones) || !Array.isArray(s.detalles) ||
+            !Array.isArray(s.codigos) || !Array.isArray(s.batches))
+            throw new Error('El paquete recibido del servidor está incompleto. No se guardó.');
+        const db = await abrir();
+        const dato = {...s, clave:clave(s)};
+        const tx = db.transaction('preparaciones', 'readwrite');
+        const done = terminado(tx);
+        tx.objectStore('preparaciones').put(dato);
+        await done; // Confirmación duradera ANTES de permitir trabajar sin conexión.
+        return dato.clave;
+    }
+    async function listarPreparaciones() {
+        const db = await abrir();
+        const tx = db.transaction('preparaciones', 'readonly');
+        const result = await request(tx.objectStore('preparaciones').getAll());
+        return result.sort((a,b) => String(b.preparadoEn).localeCompare(String(a.preparadoEn)));
+    }
+    async function obtenerPreparacion(k) {
+        const db = await abrir();
+        return request(db.transaction('preparaciones','readonly').objectStore('preparaciones').get(k));
+    }
+    async function listarConteos(k) {
+        const db = await abrir();
+        const tx = db.transaction('conteos','readonly');
+        const rows = await request(tx.objectStore('conteos').index('por_preparacion').getAll(k));
+        return rows.sort((a,b) => String(a.guardadoEn).localeCompare(String(b.guardadoEn)));
+    }
+    async function guardarConteo(k, datos) {
+        const db = await abrir();
+        const key = filaKey(k,datos.localiza,datos.codigoArticulo);
+        const tx = db.transaction('conteos','readwrite');
+        const done = terminado(tx);
+        const store = tx.objectStore('conteos');
+        const previo = await request(store.index('por_fila').get(key));
+        if (previo && !['pendiente','error'].includes(previo.estado)) {
+            tx.abort();
+            await done.catch(() => {});
+            throw new Error('Esta fila ya fue enviada o presenta un conflicto. No se puede sobrescribir.');
+        }
+        const row = {
+            ...datos, clave:k, claveFila:key,
+            // Al modificar un conteo todavía no enviado se conserva su ID.
+            idOperacion: previo?.idOperacion || crypto.randomUUID(),
+            estado:'pendiente',
+            guardadoEn:new Date().toISOString(),
+            ultimoError:''
+        };
+        store.put(row);
+        await done;
+        return row;
+    }
+    async function actualizarEstado(id,estado,mensaje) {
+        const db = await abrir();
+        const tx = db.transaction('conteos','readwrite');
+        const done = terminado(tx);
+        const store = tx.objectStore('conteos');
+        const r = await request(store.get(id));
+        if (r) {
+            r.estado = estado;
+            r.ultimoError = mensaje || '';
+            if (estado === 'sincronizado') r.sincronizadoEn = new Date().toISOString();
+            store.put(r);
+        }
+        await done;
+    }
+    async function eliminarConteo(id) {
+        const db = await abrir();
+        const tx = db.transaction('conteos','readwrite');
+        const done = terminado(tx);
+        const store = tx.objectStore('conteos');
+        const row = await request(store.get(id));
+        if (row && row.estado !== 'sincronizado') store.delete(id);
+        await done;
+    }
+    async function restaurarRespaldo(paquete) {
+        if (!paquete || paquete.version !== 1 || !paquete.preparacion ||
+            !Array.isArray(paquete.conteos)) throw new Error('Formato de respaldo inválido.');
+        const s = paquete.preparacion;
+        if (s.version !== 1 || !s.usuario || !s.cia || !s.sucursal ||
+            !s.secuencia || !['1','2','3'].includes(String(s.modo)) ||
+            !Array.isArray(s.articulos) || !Array.isArray(s.localizaciones) ||
+            !Array.isArray(s.codigos) || !Array.isArray(s.detalles) ||
+            !Array.isArray(s.batches)) throw new Error('La preparación del respaldo está incompleta.');
+        const k = clave(s);
+        const ids = new Set(), filas = new Set();
+        for (const r of paquete.conteos) {
+            if (r.clave !== k || typeof r.idOperacion !== 'string' ||
+                !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(r.idOperacion) ||
+                !['pendiente','error','incierto','conflicto','sincronizado'].includes(r.estado) ||
+                r.claveFila !== filaKey(k,r.localiza,r.codigoArticulo) ||
+                String(r.secuencia)!==String(s.secuencia) ||
+                String(r.modo)!==String(s.modo) ||
+                !/^[0-9]{1,10}(?:\.[0-9]{1,4})?$/.test(String(r.cantidad)) ||
+                ids.has(r.idOperacion) || filas.has(r.claveFila))
+                throw new Error('El respaldo contiene un conteo incorrecto o duplicado.');
+            ids.add(r.idOperacion); filas.add(r.claveFila);
+        }
+        const db = await abrir();
+        const tx = db.transaction(['preparaciones','conteos'],'readwrite');
+        const done = terminado(tx);
+        const prepStore = tx.objectStore('preparaciones');
+        const countStore = tx.objectStore('conteos');
+        let nuevos = 0;
+        try {
+            const existePrep = await request(prepStore.get(k));
+            // Si ya hay una preparación, conservarla; nunca sobrescribir
+            // catálogos más recientes por un respaldo antiguo.
+            if (!existePrep) prepStore.put({...s,clave:k});
+            for (const r of paquete.conteos) {
+                const existente = await request(countStore.index('por_fila').get(r.claveFila));
+                if (existente) {
+                    // No sobrescribir jamás un registro local más reciente,
+                    // sincronizado, o con otro identificador de operación.
+                    if (existente.idOperacion !== r.idOperacion) continue;
+                    continue;
+                }
+                countStore.add(r);
+                nuevos++;
+            }
+            await done;
+        } catch(e) {
+            try { tx.abort(); } catch { }
+            await done.catch(()=>{});
+            throw e;
+        }
+        return {clave:k,nuevos};
+    }
+    window.TomaOfflineDB = {
+        abrir, clave, guardarPreparacion, listarPreparaciones, obtenerPreparacion,
+        listarConteos, guardarConteo, actualizarEstado, eliminarConteo, restaurarRespaldo
+    };
+})();

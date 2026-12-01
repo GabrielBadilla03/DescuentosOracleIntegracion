@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#b8202b">
+<title>Conteo Toma Física - Sin conexión</title>
+<link rel="stylesheet" href="conteos.css">
+</head>
+<body>
+<header>
+  <div class="cabecera">
+    <img src="../imagenes/lanco.png" alt="Lanco" class="logo">
+    <div><h1>Conteo Toma Física</h1><small>Captura local para Windows · sincronización manual</small></div>
+  </div>
+  <div class="acciones-cabecera">
+    <a class="boton secundario" href="../ConteoTomaFisica/Index">Volver a conteos en línea</a>
+    <button type="button" id="exportar" class="boton secundario">Exportar respaldo</button>
+    <button type="button" id="importar" class="boton secundario">Restaurar respaldo</button>
+    <input id="archivoRespaldo" type="file" accept=".json,application/json" hidden />
+  </div>
+</header>
+<main>
+  <p class="alerta" id="avisoGeneral" role="status">Abriendo almacenamiento local...</p>
+  <section class="panel">
+    <div class="fila-seleccion">
+      <div>
+        <label for="preparacion">Toma preparada en este dispositivo</label>
+        <select id="preparacion"><option value="">Cargando...</option></select>
+      </div>
+      <div class="estadoconexion"><span id="conexion" class="estado">Comprobando...</span>
+        <span id="fechaPreparacion"></span></div>
+    </div>
+    <div id="datosToma" class="detalle-toma"></div>
+    <p class="nota">Los conteos previos válidos son exclusivamente los que existían en Oracle cuando se preparó esta toma. Para actualizar los catálogos o agregar tomas, se requiere conexión.</p>
+  </section>
+
+  <section class="panel" id="panelCaptura">
+    <div class="titulo-panel"><h2>Captura sin conexión</h2><span id="pendientes" class="contador">0 pendientes</span></div>
+    <form id="formCaptura" autocomplete="off">
+      <div class="cuadricula">
+        <div><label for="localiza">Localización</label><input id="localiza" maxlength="15" required placeholder="Localización" autocapitalize="characters" spellcheck="false"></div>
+        <div><label for="codigo">Artículo / código de barras</label><input id="codigo" maxlength="100" required placeholder="Escanee o digite" spellcheck="false"></div>
+        <div><label for="cantidad">Cantidad</label><input id="cantidad" inputmode="decimal" placeholder="0.0000" required></div>
+        <div><label for="origen">Origen</label><select id="origen"><option value="">Seleccione</option></select></div>
+        <div><label for="batch">Batch</label><input id="batch" maxlength="30" autocapitalize="characters" spellcheck="false" placeholder="Opcional"></div>
+      </div>
+      <p id="descripcionArticulo" class="descripcion">Seleccione una preparación y digite un artículo.</p>
+      <p id="mensajeCaptura" class="mensaje" role="status"></p>
+      <button type="submit" class="boton principal" id="guardar">Guardar en este dispositivo</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <div class="titulo-panel"><h2>Conteos registrados en este equipo</h2>
+      <button type="button" id="sincronizar" class="boton principal">Sincronizar manualmente</button></div>
+    <div id="resumen" class="resumen"></div>
+    <p class="nota">Los registros pendientes y con conflicto permanecen guardados. No se sobrescribe ningún conteo existente en Oracle. Si la conexión falla después del envío, se conserva el mismo identificador para reintentar sin duplicar.</p>
+    <div id="registros" class="registros"></div>
+    <p id="mensajeSync" class="mensaje" role="status"></p>
+  </section>
+</main>
+<script src="../js/toma-offline-db.js" defer></script>
+<script src="../js/toma-offline-ui.js" defer></script>
+</body>
+</html>

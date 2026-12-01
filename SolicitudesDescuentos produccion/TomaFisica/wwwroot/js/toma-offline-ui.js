@@ -1,0 +1,332 @@
+/* Conteo desconectado: ninguna petición durante la captura. Sólo sincroniza al pulsar el botón. */
+(async function () {
+    'use strict';
+    const $ = id => document.getElementById(id);
+    const DB = window.TomaOfflineDB;
+    const base = new URL('../', location.href);
+    const urlIdentidad = new URL('ConteoTomaFisica/OfflineIdentidad', base);
+    const urlSync = new URL('ConteoTomaFisica/OfflineSincronizar', base);
+    const upper = x => String(x ?? '').trim().toUpperCase();
+    const filaKey = (l,a) => upper(l) + '|' + upper(a);
+    let snapshot = null, preparando = false, sincronizando = false, filas = [];
+    let articulos = new Map(), codigos = new Map(), localizaciones = new Set(),
+        origenes = new Set(), batches = new Set(), previos = new Map();
+
+    function estado(texto, tipo='') {
+        const aviso = $('avisoGeneral'); aviso.textContent = texto;
+        aviso.className = 'alerta' + (tipo ? ' '+tipo : '');
+    }
+    function mensaje(id, texto, tipo='') {
+        const e = $(id); e.textContent = texto || '';
+        e.className = 'mensaje' + (tipo ? ' '+tipo : '');
+    }
+    function conexion() {
+        const online = navigator.onLine;
+        $('conexion').className = 'estado ' + (online ? 'online':'offline');
+        $('conexion').textContent = online ? 'Red disponible (sincronización manual)' : 'Sin conexión';
+    }
+    addEventListener('online', conexion);
+    addEventListener('offline', conexion);
+    conexion();
+
+    function seleccionarCatalogos(data) {
+        articulos = new Map((data.articulos || []).map(x => [upper(x.codigo),x]));
+        codigos = new Map((data.codigos || []).map(x => [upper(x.barras),upper(x.articulo)]));
+        localizaciones = new Set((data.localizaciones || []).map(upper));
+        origenes = new Set((data.origenes || []).map(x => String(x.codigo)));
+        batches = new Set((data.batches || []).map(x => upper(x.batch)+'|'+upper(x.articulo)));
+        previos = new Map((data.detalles || []).map(x => [filaKey(x.localiza,x.articulo),x]));
+        $('origen').innerHTML = '<option value="">Seleccione origen</option>';
+        for(const o of (data.origenes || [])) {
+            const opt = document.createElement('option');
+            opt.value = String(o.codigo);
+            opt.textContent = o.descripcion ? o.codigo+' - '+o.descripcion : String(o.codigo);
+            $('origen').appendChild(opt);
+        }
+    }
+    async function cargarPreparaciones(seleccionar = '') {
+        const todas = await DB.listarPreparaciones();
+        $('preparacion').innerHTML = '';
+        if (!todas.length) {
+            const o = document.createElement('option'); o.value = '';
+            o.textContent = 'No hay tomas preparadas'; $('preparacion').appendChild(o);
+            $('preparacion').disabled = true; $('guardar').disabled = true;
+            estado('No hay datos offline. Conéctese y prepare una toma desde Conteo Toma Física.', 'error');
+            return;
+        }
+        $('preparacion').disabled = false;
+        for (const p of todas) {
+            const o = document.createElement('option');
+            o.value = p.clave;
+            o.textContent = 'Toma '+p.secuencia+' · Conteo '+p.modo+' · '+p.bodega+' · '+p.usuario;
+            $('preparacion').appendChild(o);
+        }
+        const key = seleccionar && todas.some(x=>x.clave===seleccionar) ?
+            seleccionar : todas[0].clave;
+        $('preparacion').value = key;
+        await cargarPreparacion(key);
+    }
+    async function cargarPreparacion(key) {
+        if (sincronizando) return;
+        preparando = true;
+        try {
+            snapshot = await DB.obtenerPreparacion(key);
+            if (!snapshot) throw new Error('No se encontró la toma preparada.');
+            seleccionarCatalogos(snapshot);
+            $('fechaPreparacion').textContent = 'Preparado: ' +
+                new Date(snapshot.preparadoEn).toLocaleString('es-CR');
+            $('datosToma').textContent = 'Consecutivo '+snapshot.secuencia+
+                ' · Conteo '+snapshot.modo+' · Bodega '+snapshot.bodega+
+                ' · Usuario '+snapshot.usuario+
+                ' · '+snapshot.articulos.length+' artículos · '+
+                snapshot.localizaciones.length+' localizaciones';
+            $('guardar').disabled = false;
+            $('formCaptura').reset();
+            $('descripcionArticulo').textContent = 'Escanee o digite un artículo.';
+            mensaje('mensajeCaptura','');
+            await refrescarFilas();
+            estado('Modo local listo. Los datos de esta preparación se consultan sin internet.', 'ok');
+            $('localiza').focus();
+        } catch(e) {
+            estado(e.message,'error');
+            $('guardar').disabled = true;
+        } finally { preparando = false; }
+    }
+    async function refrescarFilas() {
+        if (!snapshot) return;
+        filas = await DB.listarConteos(snapshot.clave);
+        const contar = estado => filas.filter(x=>x.estado===estado).length;
+        const pendientes = contar('pendiente')+contar('incierto')+contar('error');
+        $('pendientes').textContent = pendientes+' pendientes';
+        $('resumen').textContent = pendientes+' pendientes · '+contar('sincronizado')+
+            ' sincronizados · '+contar('conflicto')+' conflictos';
+        $('registros').innerHTML = '';
+        if (!filas.length) {
+            const p = document.createElement('p'); p.className='nota';
+            p.textContent='Todavía no hay conteos locales para esta toma.';
+            $('registros').appendChild(p); return;
+        }
+        for(const x of [...filas].reverse()) {
+            const card = document.createElement('div'); card.className = 'registro';
+            const main = document.createElement('div'); main.className='registro-main';
+            const titulo = document.createElement('strong');
+            titulo.textContent = x.localiza+' · '+x.codigoArticulo+' · '+x.cantidad;
+            const subtitulo = document.createElement('small');
+            subtitulo.textContent = x.ultimoError || new Date(x.guardadoEn).toLocaleString('es-CR');
+            main.append(titulo,subtitulo);
+            const acciones = document.createElement('div'); acciones.className='registro-actions';
+            const est = document.createElement('span'); est.className='estado-conteo '+x.estado;
+            est.textContent = x.estado; acciones.appendChild(est);
+            if (x.estado !== 'sincronizado') {
+                const quitar = document.createElement('button');
+                quitar.className = 'boton pequeno peligro'; quitar.type='button';
+                quitar.textContent='Descartar';
+                quitar.disabled = sincronizando;
+                quitar.addEventListener('click',async()=>{
+                    if (!confirm('¿Descartar definitivamente este conteo local? No se borrará nada de Oracle.')) return;
+                    await DB.eliminarConteo(x.idOperacion);
+                    await refrescarFilas();
+                });
+                acciones.appendChild(quitar);
+            }
+            card.append(main,acciones);
+            $('registros').appendChild(card);
+        }
+    }
+    function resolverArticulo(entrada) {
+        if (!snapshot) throw new Error('Seleccione una toma preparada.');
+        let codigo = upper(entrada);
+        let cantidadCodigo = '';
+        const delimiter = snapshot.delimitador || '%';
+        const idx = codigo.indexOf(delimiter);
+        if (idx > 0) {
+            cantidadCodigo = codigo.slice(idx+delimiter.length);
+            codigo = codigo.slice(0,idx);
+        }
+        const articuloCodigo = codigos.get(codigo) || codigo;
+        const articulo = articulos.get(articuloCodigo);
+        if (!articulo) throw new Error('El artículo o código de barras no estaba en el catálogo descargado.');
+        return {articulo, cantidadCodigo};
+    }
+    function validarCaptura() {
+        if (!snapshot) throw new Error('Prepare una toma con conexión antes de contar.');
+        const localiza = upper($('localiza').value);
+        if (!localizaciones.has(localiza)) throw new Error('La localización no está registrada en esta toma y bodega.');
+        const {articulo,cantidadCodigo} = resolverArticulo($('codigo').value);
+        const articuloKey = upper(articulo.codigo);
+        const referencia = previos.get(filaKey(localiza,articuloKey));
+        const modo = String(snapshot.modo);
+        if (modo === '2' && (referencia?.conteo1 === null || referencia?.conteo1 === undefined))
+            throw new Error('No existe Conteo 1 en Oracle al momento de preparar esta toma.');
+        if (modo === '3' && (referencia?.conteo2 === null || referencia?.conteo2 === undefined))
+            throw new Error('No existe Conteo 2 en Oracle al momento de preparar esta toma.');
+        const actual = modo === '1' ? referencia?.conteo1 : modo === '2' ? referencia?.conteo2 : referencia?.conteo3;
+        if (actual !== null && actual !== undefined)
+            throw new Error('Este artículo ya tenía conteo de esta etapa en Oracle al preparar la toma. No se sobrescribe.');
+        const cantidad = $('cantidad').value.trim() || cantidadCodigo.trim();
+        if (!/^[0-9]{1,10}(?:[.,][0-9]{1,4})?$/.test(cantidad) ||
+            Number(cantidad.replace(',','.')) >= 10000000000)
+            throw new Error('La cantidad debe ser positiva o cero, con máximo 4 decimales.');
+        const origen = $('origen').value.trim() ||
+            (modo !== '1' && referencia?.origen != null ? String(referencia.origen) : '');
+        if (modo === '1' && !origen) throw new Error('El origen es obligatorio para Conteo 1.');
+        if (origen && !origenes.has(origen)) throw new Error('Origen no válido en el catálogo descargado.');
+        const batch = upper($('batch').value) ||
+            (modo !== '1' ? upper(referencia?.batch) : '');
+        if (articulo.requiereBatch && !batch)
+            throw new Error('Este PRODUCTO TERMINADO requiere batch.');
+        if (batch.length>30) throw new Error('El batch no puede superar 30 caracteres.');
+        if (articulo.requiereBatch && !batches.has(batch+'|'+articuloKey))
+            throw new Error('Este batch no está registrado para el artículo en PNORDENES/PRDBATCH descargados.');
+        return {
+            secuencia:snapshot.secuencia,
+            modo, localiza, codigoArticulo:articuloKey,
+            cantidad:cantidad.replace(',','.'), origen, batch
+        };
+    }
+    function previsualizar() {
+        try {
+            if (!$('codigo').value.trim()) return;
+            const {articulo,cantidadCodigo} = resolverArticulo($('codigo').value);
+            $('descripcionArticulo').textContent = articulo.codigo+' — '+(articulo.descripcion||'')+
+                (articulo.requiereBatch?' · Batch obligatorio':'');
+            if (cantidadCodigo && !$('cantidad').value.trim()) $('cantidad').value = cantidadCodigo;
+            mensaje('mensajeCaptura','');
+        } catch(e) {
+            $('descripcionArticulo').textContent = 'Código pendiente de validar';
+            mensaje('mensajeCaptura',e.message,'error');
+        }
+    }
+    async function guardar(e) {
+        e.preventDefault();
+        if (preparando || sincronizando) return;
+        try {
+            const r = validarCaptura();
+            const row = await DB.guardarConteo(snapshot.clave,r);
+            await refrescarFilas();
+            mensaje('mensajeCaptura','Guardado LOCALMENTE: '+row.codigoArticulo+' = '+row.cantidad,'ok');
+            $('codigo').value=''; $('cantidad').value=''; $('batch').value='';
+            $('origen').value=''; $('descripcionArticulo').textContent = 'Escanee o digite un artículo.';
+            $('codigo').focus();
+        } catch(e) { mensaje('mensajeCaptura',e.message,'error'); }
+    }
+    async function sincronizar() {
+        if (sincronizando || preparando || !snapshot) return;
+        if (!confirm('¿Enviar los conteos pendientes a Oracle? Los registros existentes no se sobrescribirán.')) return;
+        sincronizando = true;
+        $('sincronizar').disabled = true;
+        $('guardar').disabled = true;
+        $('preparacion').disabled = true;
+        try {
+            const respuesta = await fetch(urlIdentidad,{credentials:'same-origin',cache:'no-store'});
+            if (!respuesta.ok) throw new Error('Debe iniciar sesión nuevamente desde la aplicación para sincronizar.');
+            const identidad = await respuesta.json();
+            if (!identidad.ok || !identidad.token ||
+                upper(identidad.usuario)!==upper(snapshot.usuario) ||
+                upper(identidad.cia)!==upper(snapshot.cia) ||
+                upper(identidad.sucursal)!==upper(snapshot.sucursal))
+                throw new Error('La sesión actual es de otro usuario, compañía o sucursal. Inicie sesión con el usuario que preparó la toma.');
+            const pendientes = (await DB.listarConteos(snapshot.clave))
+                .filter(x=>['pendiente','incierto','error'].includes(x.estado));
+            if (!pendientes.length) { mensaje('mensajeSync','No hay conteos pendientes para enviar.','ok');return; }
+            let ok=0, conflictos=0, errores=0;
+            for (const op of pendientes) {
+                mensaje('mensajeSync','Sincronizando '+(ok+conflictos+errores+1)+'/'+pendientes.length+'...','');
+                let resp, data;
+                try {
+                    resp = await fetch(urlSync, {
+                        method:'POST',credentials:'same-origin',cache:'no-store',
+                        headers:{'Content-Type':'application/json','Accept':'application/json',
+                            'RequestVerificationToken':identidad.token},
+                        body:JSON.stringify({
+                            idOperacion:op.idOperacion, secuencia:op.secuencia, modo:op.modo,
+                            localiza:op.localiza,codigoArticulo:op.codigoArticulo,
+                            cantidad:op.cantidad,origen:op.origen,batch:op.batch
+                        })
+                    });
+                    data = await resp.json().catch(()=>({mensaje:'Respuesta inválida del servidor.'}));
+                } catch(e) {
+                    await DB.actualizarEstado(op.idOperacion,'incierto',
+                        'Conexión interrumpida. Se reintentará con el mismo ID, sin duplicar.');
+                    throw new Error('Se perdió la conexión. Los pendientes siguen guardados localmente.');
+                }
+                if (resp.ok && data.ok===true) {
+                    await DB.actualizarEstado(op.idOperacion,'sincronizado',data.mensaje);
+                    ok++;
+                } else if (resp.status===409 || resp.status===404) {
+                    await DB.actualizarEstado(op.idOperacion,'conflicto',
+                        data.mensaje||'Conflicto con conteo existente en Oracle.');
+                    conflictos++;
+                } else if(resp.status===400) {
+                    await DB.actualizarEstado(op.idOperacion,'error',
+                        data.mensaje||'El servidor rechazó este conteo.');
+                    errores++;
+                } else {
+                    // 401, 403, 500 y errores desconocidos nunca se marcan como confirmados.
+                    await DB.actualizarEstado(op.idOperacion,'incierto',
+                        data.mensaje||'No se confirmó el envío; reintente con el mismo ID.');
+                    throw new Error(data.mensaje||'Sincronización interrumpida; reintente o inicie sesión.');
+                }
+                await refrescarFilas();
+            }
+            mensaje('mensajeSync','Sincronización manual finalizada: '+ok+' confirmados, '+
+                conflictos+' conflictos y '+errores+' errores.',conflictos||errores?'error':'ok');
+        } catch(e) { mensaje('mensajeSync',e.message,'error'); }
+        finally {
+            sincronizando = false;
+            $('sincronizar').disabled = false;
+            $('guardar').disabled = !snapshot;
+            $('preparacion').disabled = !snapshot;
+            await refrescarFilas();
+        }
+    }
+    async function respaldo() {
+        if (!snapshot) {estado('Primero seleccione una toma preparada.','error');return;}
+        const contenido = {
+            version:1,exportadoEn:new Date().toISOString(),
+            preparacion:snapshot, conteos:await DB.listarConteos(snapshot.clave)
+        };
+        const blob = new Blob([JSON.stringify(contenido,null,2)],{type:'application/json'});
+        const url = URL.createObjectURL(blob);
+        const a=document.createElement('a');
+        a.href=url;
+        a.download='toma-'+snapshot.secuencia+'-conteo-'+snapshot.modo+'-respaldo.json';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(()=>URL.revokeObjectURL(url),1000);
+        estado('Respaldo JSON exportado. Guárdelo en una ubicación segura.','ok');
+    }
+    $('importar').addEventListener('click',()=>{$('archivoRespaldo').click();});
+    $('archivoRespaldo').addEventListener('change',async e=>{
+        const archivo = e.target.files?.[0];
+        if (!archivo) return;
+        try {
+            if (archivo.size > 100 * 1024 * 1024)
+                throw new Error('El respaldo supera el límite de 100 MB.');
+            const datos = JSON.parse(await archivo.text());
+            const resultado = await DB.restaurarRespaldo(datos);
+            await cargarPreparaciones(resultado.clave);
+            estado('Respaldo restaurado. Nuevos conteos recuperados: '+resultado.nuevos+
+                '. Verifique los pendientes antes de sincronizar.','ok');
+        } catch(error) { estado('No se pudo restaurar: '+error.message,'error'); }
+        finally { e.target.value=''; }
+    });
+    $('preparacion').addEventListener('change',e=>{void cargarPreparacion(e.target.value);});
+    $('formCaptura').addEventListener('submit',e=>{void guardar(e);});
+    $('codigo').addEventListener('change',previsualizar);
+    $('codigo').addEventListener('keydown',e=>{
+        if(e.key==='Enter'){e.preventDefault();previsualizar();$('cantidad').focus();}
+    });
+    $('localiza').addEventListener('input',e=>{e.target.value=upper(e.target.value);});
+    $('batch').addEventListener('input',e=>{e.target.value=upper(e.target.value);});
+    $('sincronizar').addEventListener('click',()=>{void sincronizar();});
+    $('exportar').addEventListener('click',()=>{void respaldo();});
+    try {
+        await DB.abrir();
+        if (navigator.storage?.persist) navigator.storage.persist().catch(()=>{});
+        const param = new URLSearchParams(location.search).get('clave') || '';
+        await cargarPreparaciones(param);
+    } catch(e) {
+        estado('No fue posible abrir el almacenamiento local: '+e.message,'error');
+        $('guardar').disabled = true; $('sincronizar').disabled = true;
+    }
+})();

@@ -93,6 +93,14 @@
                 </div>
             </div>
             <div id="mensajeToma" class="mensaje" role="status"></div>
+            <div class="d-flex align-items-center flex-wrap gap-2 mt-2">
+                <button type="button" id="btnPrepararOffline" class="btn btn-sm btn-outline-danger">
+                    Preparar esta toma para contar sin internet
+                </button>
+                <a id="enlaceOffline" class="btn btn-sm btn-danger"
+                   href="@Url.Content("~/offline/conteos.html")">Abrir conteo offline</a>
+            </div>
+            <div id="mensajeOffline" class="mensaje" role="status"></div>
             <div id="infoToma" class="info-grid d-none-forzada">
                 <div class="info-item"><div class="info-label">Secuencia</div><div id="infoSecuencia" class="info-value"></div></div>
                 <div class="info-item"><div class="info-label">Bodega</div><div id="infoBodega" class="info-value"></div></div>
@@ -175,9 +183,13 @@
 </div>
 
 @section Scripts {
+<script src="~/js/toma-offline-db.js" asp-append-version="true"></script>
 <script>
 (() => {
     const urlListarTomas = '@Url.Action("ListarTomas", "ConteoTomaFisica")';
+    const urlOfflinePreparar = '@Url.Action("OfflinePreparar", "ConteoTomaFisica")';
+    const urlOfflinePagina = '@Url.Content("~/offline/conteos.html")';
+    const urlOfflineWorker = '@Url.Content("~/sw-conteos.js")';
     const urlCargarToma = '@Url.Action("CargarToma", "ConteoTomaFisica")';
     const urlValidarLocalizacion = '@Url.Action("ValidarLocalizacion", "ConteoTomaFisica")';
     const urlResolverArticulo = '@Url.Action("ResolverArticulo", "ConteoTomaFisica")';
@@ -280,6 +292,39 @@
         const qs = new URLSearchParams();
         for (const [k,v] of Object.entries(obj)) qs.append(k, v ?? '');
         return qs.toString();
+    }
+    async function prepararOffline() {
+        if (!secuencia) {
+            mensaje($('mensajeOffline'), 'Primero seleccione una toma física válida.', 'error');
+            return;
+        }
+        const boton = $('btnPrepararOffline');
+        boton.disabled = true;
+        mensaje($('mensajeOffline'), 'Descargando catálogos y conteos desde Oracle...', 'info');
+        try {
+            if (!window.TomaOfflineDB || !('serviceWorker' in navigator) || !window.isSecureContext)
+                throw new Error('El modo offline necesita Microsoft Edge o Chrome en HTTPS (o localhost).');
+            const tomaActual = secuencia, modoActual = modo;
+            const respuesta = await fetch(urlOfflinePreparar + '?' + params({secuencia, modo}),
+                {cache:'no-store',credentials:'same-origin',headers:{Accept:'application/json'}});
+            const data = await leerJson(respuesta);
+            if (!respuesta.ok || data?.ok !== true)
+                throw new Error(errorServidor(data, 'No fue posible preparar esta toma.'));
+            if (tomaActual !== secuencia || modoActual !== modo)
+                throw new Error('La toma o etapa cambió mientras se preparaba. Vuelva a preparar.');
+            await navigator.serviceWorker.register(urlOfflineWorker);
+            await navigator.serviceWorker.ready;
+            // La página offline y los scripts deben estar instalados antes de prometer disponibilidad.
+            const paginaCacheada = await caches.match(urlOfflinePagina);
+            if (!paginaCacheada)
+                throw new Error('No se pudo guardar la página offline. Verifique HTTPS y vuelva a intentar.');
+            const clave = await window.TomaOfflineDB.guardarPreparacion(data);
+            $('enlaceOffline').href = urlOfflinePagina + '?clave=' + encodeURIComponent(clave);
+            mensaje($('mensajeOffline'), 'Toma '+secuencia+' / Conteo '+modo+
+                ' preparado en este equipo. Puede abrir el modo offline y agregar esta página a Favoritos.', 'ok');
+        } catch(error) {
+            mensaje($('mensajeOffline'), error.message, 'error');
+        } finally { boton.disabled = false; }
     }
     function cancelarBusquedaConsecutivo() {
         if (temporizadorConsecutivo) clearTimeout(temporizadorConsecutivo);
@@ -739,6 +784,7 @@
         });
     }
     $('btnCapturar').addEventListener('click', () => mostrarVentana('capturar'));
+    $('btnPrepararOffline').addEventListener('click', () => { void prepararOffline(); });
     $('btnConsultar').addEventListener('click', () => mostrarVentana('consultar'));
     selectToma.addEventListener('change', () => { void cargarToma(); });
     inputConsecutivoToma.addEventListener('input', () => {
