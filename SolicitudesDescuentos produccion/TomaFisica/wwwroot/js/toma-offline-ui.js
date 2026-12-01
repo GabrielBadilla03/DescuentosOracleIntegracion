@@ -218,8 +218,12 @@
         $('guardar').disabled = true;
         $('preparacion').disabled = true;
         try {
-            const respuesta = await fetch(urlIdentidad,{credentials:'same-origin',cache:'no-store'});
-            if (!respuesta.ok) throw new Error('Debe iniciar sesión nuevamente desde la aplicación para sincronizar.');
+            const respuesta = await fetch(urlIdentidad,{
+                credentials:'same-origin',cache:'no-store',
+                headers:{'Accept':'application/json','X-Requested-With':'XMLHttpRequest'}
+            });
+            if (!respuesta.ok || respuesta.redirected)
+                throw new Error('Debe iniciar sesión nuevamente desde la aplicación para sincronizar.');
             const identidad = await respuesta.json();
             if (!identidad.ok || !identidad.token ||
                 upper(identidad.usuario)!==upper(snapshot.usuario) ||
@@ -237,6 +241,7 @@
                     resp = await fetch(urlSync, {
                         method:'POST',credentials:'same-origin',cache:'no-store',
                         headers:{'Content-Type':'application/json','Accept':'application/json',
+                            'X-Requested-With':'XMLHttpRequest',
                             'RequestVerificationToken':identidad.token},
                         body:JSON.stringify({
                             idOperacion:op.idOperacion, secuencia:op.secuencia, modo:op.modo,

@@ -160,7 +160,9 @@ WHERE EXISTS (
     [HttpPost]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> OfflineSincronizar(
-        [FromBody] OperacionConteoOffline? operacion, CancellationToken cancellationToken)
+        [FromBody] OperacionConteoOffline? operacion,
+        [FromServices] ILogger<ConteoTomaFisicaController> logger,
+        CancellationToken cancellationToken)
     {
         var usuario = User.FindFirst(ClaimTypes.NameIdentifier)?.Value?.Trim();
         if (string.IsNullOrWhiteSpace(usuario))
@@ -378,9 +380,11 @@ VALUES (:id, :usuario, :cia, :sucursal, :secuencia, :modo,
             return StatusCode(503, new { ok = false,
                 mensaje = "Falta crear TOMAFIS.INV_OFFLINE_SYNC o conceder sus permisos. Ejecute el script de instalación." });
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             _context.ChangeTracker.Clear();
+            logger.LogError(ex, "Error al sincronizar operación offline {IdOperacion} de toma {Secuencia}",
+                id, operacion.Secuencia);
             return StatusCode(500, new { ok = false,
                 mensaje = "Error al sincronizar. El conteo permanece pendiente; puede reintentarlo." });
         }
