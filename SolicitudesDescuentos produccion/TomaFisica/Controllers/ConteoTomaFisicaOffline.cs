@@ -90,8 +90,8 @@ public partial class ConteoTomaFisicaController
             origen = x.ORIGEN, batch = Normalizar(x.BATCH)
         }).ToList();
 
-        // Sólo se descargan batches cuando existen artículos que realmente
-        // necesitan esa validación. El encabezado PNORDENES determina la fecha.
+        // PRDBATCH es el catálogo de batch/artículo y contiene la fecha.
+        // Evita depender de PNORDENES, que no está disponible en esta instancia.
         var batches = new List<object>();
         if (articulos.Any(x => x.requiereBatch))
         {
@@ -99,16 +99,12 @@ public partial class ConteoTomaFisicaController
             try
             {
                 using var comando = (OracleCommand)_context.Database.GetDbConnection().CreateCommand();
-                comando.BindByName = true;
                 comando.CommandText = @"
-SELECT R.BATCH, R.ARTICULO,
-       (SELECT MAX(P.FECHA) FROM TOMAFIS.PNORDENES P
-        WHERE UPPER(TRIM(P.BATCH)) = UPPER(TRIM(R.BATCH))) AS FECHA
+SELECT TRIM(R.BATCH) AS BATCH, TRIM(R.ARTICULO) AS ARTICULO,
+       MAX(R.FECHA) AS FECHA
 FROM TOMAFIS.PRDBATCH R
-WHERE EXISTS (
-    SELECT 1 FROM TOMAFIS.PNORDENES P
-    WHERE UPPER(TRIM(P.BATCH)) = UPPER(TRIM(R.BATCH))
-)";
+WHERE R.BATCH IS NOT NULL AND R.ARTICULO IS NOT NULL
+GROUP BY TRIM(R.BATCH), TRIM(R.ARTICULO)";
                 await using var lector = await comando.ExecuteReaderAsync(cancellationToken);
                 while (await lector.ReadAsync(cancellationToken))
                 {
