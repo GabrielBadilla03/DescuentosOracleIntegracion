@@ -25,6 +25,11 @@
     aviso.setAttribute('role', 'status');
     aviso.className = 'small w-100';
     contenedor.append(descargar, subir, archivo, aviso);
+    if (!window.isSecureContext) {
+        botonPreparar.hidden = true;
+        const enlace = document.getElementById('enlaceOffline');
+        if (enlace) enlace.hidden = true;
+    }
 
     function descargarJson(datos, nombre) {
         const url = URL.createObjectURL(new Blob([JSON.stringify(datos, null, 2)], {type:'application/json'}));
