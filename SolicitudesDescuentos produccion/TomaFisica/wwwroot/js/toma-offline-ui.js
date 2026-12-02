@@ -3,6 +3,7 @@
     'use strict';
     const $ = id => document.getElementById(id);
     const DB = window.TomaOfflineDB;
+    const esLocal = ['localhost','127.0.0.1','[::1]'].includes(location.hostname);
     const base = new URL('../', location.href);
     const urlIdentidad = new URL('ConteoTomaFisica/OfflineIdentidad', base);
     const urlSync = new URL('ConteoTomaFisica/OfflineSincronizar', base);
@@ -23,7 +24,8 @@
     function conexion() {
         const online = navigator.onLine;
         $('conexion').className = 'estado ' + (online ? 'online':'offline');
-        $('conexion').textContent = online ? 'Red disponible (sincronización manual)' : 'Sin conexión';
+        $('conexion').textContent = esLocal ? 'App local (sin internet durante la captura)' :
+            (online ? 'Red disponible (sincronización manual)' : 'Sin conexión');
     }
     addEventListener('online', conexion);
     addEventListener('offline', conexion);
@@ -323,7 +325,31 @@
     });
     $('localiza').addEventListener('input',e=>{e.target.value=upper(e.target.value);});
     $('batch').addEventListener('input',e=>{e.target.value=upper(e.target.value);});
-    $('sincronizar').addEventListener('click',()=>{void sincronizar();});
+    if (esLocal) {
+        $('sincronizar').hidden = true;
+        $('instruccionLocal').hidden = false;
+        $('volverOnline').hidden = true;
+        $('conexion').textContent = 'Aplicación local: los conteos se guardan sin internet';
+    } else {
+        $('aplicarResultado').hidden = true;
+        $('sincronizar').addEventListener('click',()=>{void sincronizar();});
+    }
+    $('aplicarResultado').addEventListener('click',()=>{$('archivoResultado').click();});
+    $('archivoResultado').addEventListener('change',async e=>{
+        const f = e.target.files?.[0];
+        if (!f) return;
+        try {
+            if (f.size > 20 * 1024 * 1024)
+                throw new Error('El resultado excede 20 MB.');
+            const datos = JSON.parse(await f.text());
+            const n = await DB.aplicarResultado(datos);
+            await cargarPreparaciones(datos.clave);
+            estado('Resultado aplicado: '+n+
+                ' operaciones actualizadas. Revise los conflictos y pendientes.','ok');
+        } catch(error) {
+            estado('No se pudo aplicar resultado: '+error.message,'error');
+        } finally {e.target.value='';}
+    });
     $('exportar').addEventListener('click',()=>{void respaldo();});
     try {
         await DB.abrir();
