@@ -630,10 +630,8 @@ public partial class ConteoTomaFisicaController : Controller
         if (codigoArticulo.Length == 0)
             return new BatchResult(false, "Debe indicar un articulo valido para el batch.", null, null);
 
-        // PNORDENES es el encabezado del batch. PRDBATCH relaciona
-        // ese mismo batch con los articulos de produccion.
-        // La consulta exige ambas condiciones para evitar aceptar
-        // un batch que pertenece a otro articulo.
+        // Validar batch y artículo en PRDBATCH, fuente utilizada también
+        // por la descarga offline. Se recupera la fecha más reciente disponible.
         var conexion = _context.Database.GetDbConnection();
         var cerrar = conexion.State != System.Data.ConnectionState.Open;
         if (cerrar)
@@ -648,16 +646,11 @@ public partial class ConteoTomaFisicaController : Controller
             comando.CommandText = @"
                 SELECT BATCH, FECHA
                 FROM (
-                    SELECT P.BATCH, P.FECHA
-                    FROM TOMAFIS.PNORDENES P
-                    WHERE TRIM(UPPER(P.BATCH)) = :p_batch
-                      AND EXISTS (
-                          SELECT 1
-                          FROM TOMAFIS.PRDBATCH R
-                          WHERE TRIM(UPPER(R.BATCH)) = TRIM(UPPER(P.BATCH))
-                            AND TRIM(UPPER(R.ARTICULO)) = :p_articulo
-                      )
-                    ORDER BY P.FECHA DESC NULLS LAST
+                    SELECT TRIM(R.BATCH) BATCH, R.FECHA
+                    FROM TOMAFIS.PRDBATCH R
+                    WHERE TRIM(UPPER(R.BATCH)) = :p_batch
+                      AND TRIM(UPPER(R.ARTICULO)) = :p_articulo
+                    ORDER BY R.FECHA DESC NULLS LAST
                 )
                 WHERE ROWNUM = 1";
             var parametroBatch = comando.CreateParameter();
@@ -672,7 +665,7 @@ public partial class ConteoTomaFisicaController : Controller
             using var lector = await comando.ExecuteReaderAsync(ct);
             if (!await lector.ReadAsync(ct))
                 return new BatchResult(false,
-                    $"El batch {batch} no existe en PNORDENES para el articulo {codigoArticulo} (PRDBATCH).",
+                    $"El batch {batch} no existe en PRDBATCH para el artículo {codigoArticulo}.",
                     null, null);
 
             return new BatchResult(true, "",
