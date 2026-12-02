@@ -22,4 +22,9 @@
 		<PackageReference Include="Oracle.ManagedDataAccess.Core" Version="3.21.130" />
 	</ItemGroup>
 
+  <!-- El host localhost se compila de forma independiente del sitio IIS. -->
+  <ItemGroup>
+    <Compile Remove="TomaFisica.Local/**/*.cs" />
+    <Content Remove="TomaFisica.Local/**" />
+  </ItemGroup>
 </Project>
