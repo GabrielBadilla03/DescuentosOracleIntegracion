@@ -180,8 +180,48 @@
         }
         return {clave:k,nuevos};
     }
+    async function aplicarResultado(paquete) {
+        if (!paquete || paquete.tipo !== 'resultado-sincronizacion-tomafisica' ||
+            paquete.version !== 1 || !Array.isArray(paquete.resultados) ||
+            typeof paquete.clave !== 'string')
+            throw new Error('El archivo no es un resultado de sincronización válido.');
+        const k = clave(paquete);
+        if (k !== paquete.clave) throw new Error('El resultado tiene datos de toma inconsistentes.');
+        const db = await abrir();
+        const preparacion = await obtenerPreparacion(k);
+        if (!preparacion) throw new Error('La toma de este resultado no está preparada en esta computadora.');
+        const tx = db.transaction('conteos', 'readwrite');
+        const done = terminado(tx);
+        const store = tx.objectStore('conteos');
+        let actualizados = 0;
+        const ids = new Set();
+        try {
+            for (const item of paquete.resultados) {
+                const id = String(item.idOperacion || '');
+                if (ids.has(id) || !['sincronizado','conflicto','error','incierto'].includes(item.estado))
+                    throw new Error('El resultado contiene operaciones repetidas o estados inválidos.');
+                ids.add(id);
+                const local = await request(store.get(id));
+                if (!local || local.clave !== k)
+                    throw new Error('El resultado contiene una operación inexistente en esta toma.');
+                if (local.estado === 'sincronizado') continue;
+                if (local.estado === 'conflicto' && item.estado !== 'conflicto') continue;
+                local.estado = item.estado;
+                local.ultimoError = String(item.mensaje || '').slice(0, 500);
+                if (item.estado === 'sincronizado') local.sincronizadoEn = new Date().toISOString();
+                store.put(local);
+                actualizados++;
+            }
+            await done;
+        } catch(e) {
+            try { tx.abort(); } catch { }
+            await done.catch(() => {});
+            throw e;
+        }
+        return actualizados;
+    }
     window.TomaOfflineDB = {
         abrir, clave, guardarPreparacion, listarPreparaciones, obtenerPreparacion,
-        listarConteos, guardarConteo, actualizarEstado, eliminarConteo, restaurarRespaldo
+        listarConteos, guardarConteo, actualizarEstado, eliminarConteo, restaurarRespaldo, aplicarResultado
     };
 })();
