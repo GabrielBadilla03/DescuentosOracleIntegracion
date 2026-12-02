@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 var builder = WebApplication.CreateBuilder(args);
 // Sólo se expone en esta computadora. No abrir puertos públicos ni conectarse a Oracle.
-builder.WebHost.UseUrls("http://127.0.0.1:5080");
+builder.WebHost.UseUrls("http://localhost:5080");
 
 var app = builder.Build();
 app.UseStaticFiles();
