@@ -1669,7 +1669,8 @@ namespace SolicitudesDescuentos.Controllers
                 parametros,
                 () => ObtenerResumenCobrosAgenteAsync(
                     filtro,
-                    parametros));
+                    parametros,
+                    incluirFilasSoloManoObra: true));
 
             QuestPDF.Settings.License =
                 QLicenseType.Community;
@@ -1995,7 +1996,8 @@ namespace SolicitudesDescuentos.Controllers
         private async Task<List<ResumenAgenteComisionesFila>>
             ObtenerResumenCobrosAgenteAsync(
                 ResumenCobrosAgenteFiltroVm filtro,
-                ParametrosCalculoComisionVm parametros)
+                ParametrosCalculoComisionVm parametros,
+                bool incluirFilasSoloManoObra = false)
         {
             var bu =
                 (filtro.BuNombre ?? "LANCO_CR").Trim();
@@ -2154,16 +2156,16 @@ namespace SolicitudesDescuentos.Controllers
             }
 
             /*
-             * CXC_AGE_COBRO contiene filas en cero para las combinaciones
-             * agente/comisión que no tuvieron cobros. El reporte no debe
-             * mostrar esas combinaciones.
-             *
-             * El criterio solicitado es que el monto cobrado sin impuesto
-             * sea estrictamente mayor que cero.
+             * PDF: Monto incluye el bruto de mano de obra aunque el neto sea 0.
+             * Monto Factura Sin Impuesto y Monto Comisión siguen excluyéndola,
+             * porque el paquete guarda MON_COBRADO = 0 para esas facturas.
+             * Excel conserva su criterio anterior; las filas totalmente en
+             * cero continúan excluidas de ambos reportes.
              */
             var comisionesConMonto = acumulados
                 .Where(x =>
-                    x.Value.MontoFacturaSinImpuesto > 0m)
+                    x.Value.MontoFacturaSinImpuesto > 0m ||
+                    (incluirFilasSoloManoObra && x.Value.Monto != 0m))
                 .ToList();
 
             return comisionesConMonto
