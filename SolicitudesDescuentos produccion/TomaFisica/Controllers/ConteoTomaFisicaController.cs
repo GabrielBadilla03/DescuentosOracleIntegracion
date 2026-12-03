@@ -81,6 +81,10 @@ public partial class ConteoTomaFisicaController : Controller
     [HttpGet]
     public async Task<IActionResult> CargarToma(int secuencia, string? modo, CancellationToken cancellationToken)
     {
+        // Los conteos se ejecutan exclusivamente en la app local mediante archivos JSON.
+        // OfflinePreparar y OfflineSincronizar continúan disponibles en este servidor.
+        return StatusCode(403, new { ok = false, mensaje = "Conteo web deshabilitado. Use TomaFisica.Local con la preparación descargada." });
+
         var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken);
         if (!validacion.Ok)
             return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
@@ -118,6 +122,10 @@ public partial class ConteoTomaFisicaController : Controller
     public async Task<IActionResult> ValidarLocalizacion(int secuencia, string? modo,
         string? localiza, CancellationToken cancellationToken)
     {
+        // Los conteos se ejecutan exclusivamente en la app local mediante archivos JSON.
+        // OfflinePreparar y OfflineSincronizar continúan disponibles en este servidor.
+        return StatusCode(403, new { ok = false, mensaje = "Conteo web deshabilitado. Use TomaFisica.Local con la preparación descargada." });
+
         var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken);
         if (!validacion.Ok)
             return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
@@ -132,6 +140,10 @@ public partial class ConteoTomaFisicaController : Controller
     public async Task<IActionResult> ResolverArticulo(int secuencia, string? modo,
         string? localiza, string? codigo, CancellationToken cancellationToken)
     {
+        // Los conteos se ejecutan exclusivamente en la app local mediante archivos JSON.
+        // OfflinePreparar y OfflineSincronizar continúan disponibles en este servidor.
+        return StatusCode(403, new { ok = false, mensaje = "Conteo web deshabilitado. Use TomaFisica.Local con la preparación descargada." });
+
         var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken);
         if (!validacion.Ok)
             return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
@@ -194,6 +206,10 @@ public partial class ConteoTomaFisicaController : Controller
     public async Task<IActionResult> GuardarConteo(int secuencia, string? modo, string? localiza,
         string? codigo, string? cantidad, string? origen, string? batch, CancellationToken cancellationToken)
     {
+        // Los conteos se ejecutan exclusivamente en la app local mediante archivos JSON.
+        // OfflinePreparar y OfflineSincronizar continúan disponibles en este servidor.
+        return StatusCode(403, new { ok = false, mensaje = "Conteo web deshabilitado. Use TomaFisica.Local con la preparación descargada." });
+
         var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken);
         if (!validacion.Ok)
             return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
@@ -313,6 +329,10 @@ public partial class ConteoTomaFisicaController : Controller
     public async Task<IActionResult> ConsultarConteos(int secuencia, string? modo, string? localiza,
         string? codigo, CancellationToken cancellationToken)
     {
+        // Los conteos se ejecutan exclusivamente en la app local mediante archivos JSON.
+        // OfflinePreparar y OfflineSincronizar continúan disponibles en este servidor.
+        return StatusCode(403, new { ok = false, mensaje = "Conteo web deshabilitado. Use TomaFisica.Local con la preparación descargada." });
+
         var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken);
         if (!validacion.Ok)
             return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
@@ -406,6 +426,10 @@ public partial class ConteoTomaFisicaController : Controller
         string? localiza, string? codigoArticulo, string? origen, string? batch,
         CancellationToken cancellationToken)
     {
+        // Los conteos se ejecutan exclusivamente en la app local mediante archivos JSON.
+        // OfflinePreparar y OfflineSincronizar continúan disponibles en este servidor.
+        return StatusCode(403, new { ok = false, mensaje = "Conteo web deshabilitado. Use TomaFisica.Local con la preparación descargada." });
+
         var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken);
         if (!validacion.Ok)
             return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
@@ -474,6 +498,10 @@ public partial class ConteoTomaFisicaController : Controller
     public async Task<IActionResult> EliminarConteo(int secuencia, string? modo,
         string? localiza, string? codigoArticulo, CancellationToken cancellationToken)
     {
+        // Los conteos se ejecutan exclusivamente en la app local mediante archivos JSON.
+        // OfflinePreparar y OfflineSincronizar continúan disponibles en este servidor.
+        return StatusCode(403, new { ok = false, mensaje = "Conteo web deshabilitado. Use TomaFisica.Local con la preparación descargada." });
+
         var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken);
         if (!validacion.Ok)
             return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
