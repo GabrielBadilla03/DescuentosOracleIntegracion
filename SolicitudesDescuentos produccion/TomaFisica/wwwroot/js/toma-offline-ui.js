@@ -4,6 +4,12 @@
     const $ = id => document.getElementById(id);
     const DB = window.TomaOfflineDB;
     const esLocal = ['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+    // La captura en la web remota queda prohibida; la única UI de conteos es localhost.
+    if (!esLocal) {
+        document.querySelectorAll('button,input,select').forEach(x=>x.disabled=true);
+        $('avisoGeneral').textContent = 'Los conteos solo se realizan en TomaFisica.Local (http://localhost:5080).';
+        return;
+    }
     const base = new URL('../', location.href);
     const urlIdentidad = new URL('ConteoTomaFisica/OfflineIdentidad', base);
     const urlSync = new URL('ConteoTomaFisica/OfflineSincronizar', base);
@@ -94,9 +100,72 @@
             $('guardar').disabled = true;
         } finally { preparando = false; }
     }
+    function mostrarVentana(tipo) {
+        const capturar = tipo === 'capturar';
+        $('capturarContenido').hidden = !capturar;
+        $('consultarContenido').hidden = capturar;
+        $('tabCapturar').className = 'boton '+(capturar ? 'principal':'secundario');
+        $('tabConsultar').className = 'boton '+(!capturar ? 'principal':'secundario');
+        $('tabCapturar').setAttribute('aria-selected', String(capturar));
+        $('tabConsultar').setAttribute('aria-selected', String(!capturar));
+        if (!capturar) void consultarLocal();
+    }
+    function pintarElemento(celda,texto) {
+        const span=document.createElement('span');
+        span.textContent=texto==null||texto==='' ? '-' : String(texto);
+        celda.appendChild(span);
+    }
+    async function consultarLocal() {
+        const lista = $('listaConsultaLocal');
+        lista.replaceChildren();
+        if (!snapshot) {
+            $('mensajeConsultaLocal').textContent='Importe una toma para consultar.';
+            return;
+        }
+        const localiza = upper($('consultaLocaliza').value);
+        const codigoEntrada = upper($('consultaCodigo').value);
+        const codigo = codigos.get(codigoEntrada) || codigoEntrada;
+        const filtroEstado = $('consultaEstado').value;
+        const visibles = filas.filter(x=>
+            (!localiza || upper(x.localiza).includes(localiza)) &&
+            (!codigo || upper(x.codigoArticulo).includes(codigo)) &&
+            (!filtroEstado || x.estado===filtroEstado));
+        $('mensajeConsultaLocal').textContent = visibles.length+
+            ' conteos registrados localmente. Los conteos anteriores de Oracle están en la preparación y se usan para validar Conteo 2/3.';
+        for (const x of [...visibles].reverse()) {
+            const card=document.createElement('div');card.className='registro';
+            const descripcion=articulos.get(upper(x.codigoArticulo))?.descripcion || '';
+            const info=document.createElement('div');info.className='registro-main';
+            const principal=document.createElement('strong');
+            principal.textContent=x.localiza+' · '+x.codigoArticulo+' · Cantidad '+x.cantidad;
+            const secundario=document.createElement('small');
+            secundario.textContent=descripcion+' · Origen '+(x.origen || '-')+
+                ' · Batch '+(x.batch || '-')+' · '+x.estado;
+            info.append(principal,secundario);
+            card.append(info);
+            if (x.estado==='pendiente'||x.estado==='error') {
+                const editar=document.createElement('button');
+                editar.type='button';editar.className='boton pequeno secundario';
+                editar.textContent='Editar pendiente';
+                editar.onclick=()=>{
+                    $('localiza').value=x.localiza;
+                    $('codigo').value=x.codigoArticulo;
+                    $('cantidad').value=x.cantidad;
+                    $('origen').value=x.origen || '';
+                    $('batch').value=x.batch || '';
+                    mostrarVentana('capturar');
+                    previsualizar();
+                    $('cantidad').focus();
+                };
+                card.append(editar);
+            }
+            lista.append(card);
+        }
+    }
     async function refrescarFilas() {
         if (!snapshot) return;
         filas = await DB.listarConteos(snapshot.clave);
+        if ($('consultarContenido') && !$('consultarContenido').hidden) void consultarLocal();
         const contar = estado => filas.filter(x=>x.estado===estado).length;
         const pendientes = contar('pendiente')+contar('incierto')+contar('error');
         $('pendientes').textContent = pendientes+' pendientes';
@@ -179,7 +248,7 @@
             throw new Error('Este PRODUCTO TERMINADO requiere batch.');
         if (batch.length>30) throw new Error('El batch no puede superar 30 caracteres.');
         if (articulo.requiereBatch && !batches.has(batch+'|'+articuloKey))
-            throw new Error('Este batch no está registrado para el artículo en PNORDENES/PRDBATCH descargados.');
+            throw new Error('Este batch no está registrado para el artículo en PRDBATCH descargado.');
         return {
             secuencia:snapshot.secuencia,
             modo, localiza, codigoArticulo:articuloKey,
@@ -316,6 +385,15 @@
                 '. Verifique los pendientes antes de sincronizar.','ok');
         } catch(error) { estado('No se pudo restaurar: '+error.message,'error'); }
         finally { e.target.value=''; }
+    });
+    $('tabCapturar').addEventListener('click',()=>mostrarVentana('capturar'));
+    $('tabConsultar').addEventListener('click',()=>mostrarVentana('consultar'));
+    $('btnBuscarLocal').addEventListener('click',()=>{void consultarLocal();});
+    $('btnLimpiarLocal').addEventListener('click',()=>{
+        $('consultaLocaliza').value='';
+        $('consultaCodigo').value='';
+        $('consultaEstado').value='';
+        void consultarLocal();
     });
     $('preparacion').addEventListener('change',e=>{void cargarPreparacion(e.target.value);});
     $('formCaptura').addEventListener('submit',e=>{void guardar(e);});
