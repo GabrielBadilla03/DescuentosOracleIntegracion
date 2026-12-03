@@ -5,7 +5,7 @@
     const botonPreparar = document.getElementById('btnPrepararOffline');
     const select = document.getElementById('selectToma');
     if (!botonPreparar || !select) return;
-    const raiz = new URL('../', location.href);
+    const raiz = new URL(select.dataset.baseUrl || '../', location.href);
     // La aplicación puede publicarse bajo /TOMAFIS/, no asumir raíz del host.
     const endpoint = nombre => new URL('ConteoTomaFisica/' + nombre, raiz).toString();
     const contenedor = botonPreparar.parentElement;
