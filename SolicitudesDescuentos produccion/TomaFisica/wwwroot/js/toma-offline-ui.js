@@ -81,6 +81,11 @@
             snapshot = await DB.obtenerPreparacion(key);
             if (!snapshot) throw new Error('No se encontró la toma preparada.');
             seleccionarCatalogos(snapshot);
+            for (const b of document.querySelectorAll('[data-etapa]')) {
+                const activo=b.dataset.etapa===String(snapshot.modo);
+                b.className='boton '+(activo?'principal':'secundario');
+                b.setAttribute('aria-pressed',String(activo));
+            }
             $('fechaPreparacion').textContent = 'Preparado: ' +
                 new Date(snapshot.preparadoEn).toLocaleString('es-CR');
             $('datosToma').textContent = 'Consecutivo '+snapshot.secuencia+
@@ -420,6 +425,19 @@
         } catch(error) { estado('No se pudo restaurar: '+error.message,'error'); }
         finally { e.target.value=''; }
     });
+    for (const b of document.querySelectorAll('[data-etapa]')) {
+        b.addEventListener('click',async()=>{
+            const preparados=await DB.listarPreparaciones();
+            const nueva=preparados.find(x=>String(x.modo)===b.dataset.etapa);
+            if (!nueva) {
+                estado('No hay preparación local de Conteo '+b.dataset.etapa+
+                    '. Descargue esa etapa desde la web e importe el archivo antes de contar.','error');
+                return;
+            }
+            $('preparacion').value=nueva.clave;
+            await cargarPreparacion(nueva.clave);
+        });
+    }
     $('tabCapturar').addEventListener('click',()=>mostrarVentana('capturar'));
     $('tabConsultar').addEventListener('click',()=>mostrarVentana('consultar'));
     $('btnBuscarLocal').addEventListener('click',()=>{void consultarLocal();});
