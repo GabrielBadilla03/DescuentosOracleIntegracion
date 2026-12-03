@@ -126,22 +126,47 @@
         const codigoEntrada = upper($('consultaCodigo').value);
         const codigo = codigos.get(codigoEntrada) || codigoEntrada;
         const filtroEstado = $('consultaEstado').value;
-        const visibles = filas.filter(x=>
+        const localMap = new Map(filas.map(x => [filaKey(x.localiza,x.codigoArticulo),x]));
+        const resultados = [];
+        // Mostrar tanto registros de Oracle (instantánea descargada) como locales,
+        // al igual que la consulta de la página web anterior.
+        for (const remoto of snapshot.detalles || []) {
+            const key = filaKey(remoto.localiza,remoto.articulo);
+            if (localMap.has(key)) continue;
+            resultados.push({localiza:remoto.localiza,codigoArticulo:remoto.articulo,
+                conteo1:remoto.conteo1,conteo2:remoto.conteo2,conteo3:remoto.conteo3,
+                origen:remoto.origen,batch:remoto.batch,estado:'oracle'});
+        }
+        resultados.push(...filas);
+        const visibles = resultados.filter(x=>
             (!localiza || upper(x.localiza).includes(localiza)) &&
             (!codigo || upper(x.codigoArticulo).includes(codigo)) &&
             (!filtroEstado || x.estado===filtroEstado));
+        const limite = 200;
         $('mensajeConsultaLocal').textContent = visibles.length+
-            ' conteos registrados localmente. Los conteos anteriores de Oracle están en la preparación y se usan para validar Conteo 2/3.';
-        for (const x of [...visibles].reverse()) {
+            ' registros: datos de Oracle descargados + capturas de este equipo.'+
+            (visibles.length>limite?' Se muestran los primeros '+limite+'; filtre para encontrar otros.':'');
+        for (const x of visibles.slice(0,limite).reverse()) {
             const card=document.createElement('div');card.className='registro';
             const descripcion=articulos.get(upper(x.codigoArticulo))?.descripcion || '';
             const info=document.createElement('div');info.className='registro-main';
             const principal=document.createElement('strong');
-            principal.textContent=x.localiza+' · '+x.codigoArticulo+' · Cantidad '+x.cantidad;
+            const cantidad = x.estado==='oracle' ? '-' : x.cantidad;
+            principal.textContent=x.localiza+' · '+x.codigoArticulo+
+                (x.estado==='oracle'?' · En Oracle':' · Cantidad '+cantidad);
             const secundario=document.createElement('small');
-            secundario.textContent=descripcion+' · Origen '+(x.origen || '-')+
+            secundario.textContent=descripcion+' · Origen '+(x.origen ?? '-')+
                 ' · Batch '+(x.batch || '-')+' · '+x.estado;
-            info.append(principal,secundario);
+            const conteos=document.createElement('small');
+            if (x.estado==='oracle') {
+                conteos.textContent='Conteo 1: '+(x.conteo1 ?? '-')+
+                    ' · Conteo 2: '+(x.conteo2 ?? '-')+
+                    ' · Verificación: '+(x.conteo3 ?? '-');
+            } else {
+                conteos.textContent='Etapa '+x.modo+' · '+x.cantidad+
+                    (x.ultimoError ? ' · '+x.ultimoError : '');
+            }
+            info.append(principal,secundario,conteos);
             card.append(info);
             if (x.estado==='pendiente'||x.estado==='error') {
                 const editar=document.createElement('button');
@@ -398,6 +423,12 @@
     $('preparacion').addEventListener('change',e=>{void cargarPreparacion(e.target.value);});
     $('formCaptura').addEventListener('submit',e=>{void guardar(e);});
     $('codigo').addEventListener('change',previsualizar);
+    $('localiza').addEventListener('blur',()=>{
+        const value=upper($('localiza').value);
+        if (!value) return;
+        if (localizaciones.has(value)) mensaje('mensajeCaptura','Localización '+value+' válida.','ok');
+        else mensaje('mensajeCaptura','La localización '+value+' no existe en la bodega preparada.','error');
+    });
     $('codigo').addEventListener('keydown',e=>{
         if(e.key==='Enter'){e.preventDefault();previsualizar();$('cantidad').focus();}
     });
