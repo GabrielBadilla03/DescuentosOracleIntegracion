@@ -38,6 +38,11 @@
   </section>
 
   <section class="panel" id="panelCaptura">
+    <nav class="modo-ventanas" aria-label="Opciones de conteo">
+      <button id="tabCapturar" type="button" class="boton principal" aria-selected="true">Capturar</button>
+      <button id="tabConsultar" type="button" class="boton secundario" aria-selected="false">Consultar conteos</button>
+    </nav>
+    <div id="capturarContenido">
     <div class="titulo-panel"><h2>Captura sin conexión</h2><span id="pendientes" class="contador">0 pendientes</span></div>
     <form id="formCaptura" autocomplete="off">
       <div class="cuadricula">
@@ -51,6 +56,22 @@
       <p id="mensajeCaptura" class="mensaje" role="status"></p>
       <button type="submit" class="boton principal" id="guardar">Guardar en este dispositivo</button>
     </form>
+    </div>
+    <div id="consultarContenido" hidden>
+      <div class="cuadricula consulta-grid">
+        <div><label for="consultaLocaliza">Localización (opcional)</label><input id="consultaLocaliza" placeholder="Todas"></div>
+        <div><label for="consultaCodigo">Artículo / código de barras (opcional)</label><input id="consultaCodigo" placeholder="Todos"></div>
+        <div><label for="consultaEstado">Estado</label>
+          <select id="consultaEstado"><option value="">Todos</option><option value="pendiente">Pendientes</option><option value="incierto">Inciertos</option><option value="error">Errores</option><option value="conflicto">Conflictos</option><option value="sincronizado">Sincronizados</option></select>
+        </div>
+      </div>
+      <div class="acciones-consulta">
+        <button id="btnBuscarLocal" type="button" class="boton principal">Buscar</button>
+        <button id="btnLimpiarLocal" type="button" class="boton secundario">Limpiar</button>
+      </div>
+      <p id="mensajeConsultaLocal" class="nota" role="status"></p>
+      <div id="listaConsultaLocal" class="registros"></div>
+    </div>
   </section>
 
   <section class="panel">
