@@ -381,20 +381,29 @@
             await refrescarFilas();
         }
     }
-    async function respaldo() {
+    async function respaldo(paraSincronizar = false) {
         if (!snapshot) {estado('Primero seleccione una toma preparada.','error');return;}
+        const conteos = await DB.listarConteos(snapshot.clave);
         const contenido = {
             version:1,exportadoEn:new Date().toISOString(),
-            preparacion:snapshot, conteos:await DB.listarConteos(snapshot.clave)
+            preparacion:snapshot, conteos
         };
         const blob = new Blob([JSON.stringify(contenido,null,2)],{type:'application/json'});
         const url = URL.createObjectURL(blob);
         const a=document.createElement('a');
         a.href=url;
-        a.download='toma-'+snapshot.secuencia+'-conteo-'+snapshot.modo+'-respaldo.json';
+        a.download='toma-'+snapshot.secuencia+'-conteo-'+snapshot.modo+(paraSincronizar?'-para-sincronizar':'-respaldo')+'.json';
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(()=>URL.revokeObjectURL(url),1000);
-        estado('Respaldo JSON exportado. Guárdelo en una ubicación segura.','ok');
+        if (paraSincronizar) {
+            await DB.marcarParaEnvio(snapshot.clave,
+                conteos.filter(x=>['pendiente','error','incierto'].includes(x.estado))
+                    .map(x=>x.idOperacion));
+            await refrescarFilas();
+            estado('Archivo para sincronizar exportado. Abra la página web principal y use «Sincronizar archivo local». Después importe aquí el resultado. Los registros exportados quedan bloqueados para edición.','ok');
+        } else {
+            estado('Respaldo de seguridad exportado. Guárdelo en una ubicación segura.','ok');
+        }
     }
     $('importar').addEventListener('click',()=>{$('archivoRespaldo').click();});
     $('archivoRespaldo').addEventListener('change',async e=>{
@@ -459,7 +468,11 @@
             estado('No se pudo aplicar resultado: '+error.message,'error');
         } finally {e.target.value='';}
     });
-    $('exportar').addEventListener('click',()=>{void respaldo();});
+    $('exportar').addEventListener('click',()=>{void respaldo(false);});
+    $('exportarSync').addEventListener('click',()=>{
+        if (!snapshot) return;
+        void respaldo(true).catch(e=>estado('Error al exportar: '+e.message,'error'));
+    });
     try {
         await DB.abrir();
         if (navigator.storage?.persist) navigator.storage.persist().catch(()=>{});
