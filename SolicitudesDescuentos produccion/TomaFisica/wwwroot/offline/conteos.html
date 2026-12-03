@@ -34,7 +34,7 @@
         <span id="fechaPreparacion"></span></div>
     </div>
     <div id="datosToma" class="detalle-toma"></div>
-    <p class="nota">Los conteos previos válidos son exclusivamente los que existían en Oracle cuando se preparó esta toma. Para actualizar los catálogos o agregar tomas, se requiere conexión.</p>
+    <p class="nota">Seleccione la toma y etapa importadas. Conteo 2 y Verificación requieren preparar su propio archivo desde Oracle cuando ya estén disponibles los conteos anteriores sincronizados. Toda la captura y consulta se hacen aquí.</p>
   </section>
 
   <section class="panel" id="panelCaptura">
@@ -43,7 +43,7 @@
       <button id="tabConsultar" type="button" class="boton secundario" aria-selected="false">Consultar conteos</button>
     </nav>
     <div id="capturarContenido">
-    <div class="titulo-panel"><h2>Captura sin conexión</h2><span id="pendientes" class="contador">0 pendientes</span></div>
+    <div class="titulo-panel"><h2>Conteo Toma Física (local)</h2><span id="pendientes" class="contador">0 pendientes</span></div>
     <form id="formCaptura" autocomplete="off">
       <div class="cuadricula">
         <div><label for="localiza">Localización</label><input id="localiza" maxlength="15" required placeholder="Localización" autocapitalize="characters" spellcheck="false"></div>
@@ -75,11 +75,11 @@
   </section>
 
   <section class="panel">
-    <div class="titulo-panel"><h2>Conteos registrados en este equipo</h2>
+    <div class="titulo-panel"><h2>Guardar y sincronizar registros</h2>
       <button type="button" id="sincronizar" class="boton principal">Sincronizar manualmente</button></div>
     <p class="nota" id="instruccionLocal" hidden>En esta aplicación local: exporte un respaldo, súbalo desde el sistema principal con «Sincronizar archivo local» y luego importe aquí el resultado descargado.</p>
     <div id="resumen" class="resumen"></div>
-    <p class="nota">Los registros pendientes y con conflicto permanecen guardados. No se sobrescribe ningún conteo existente en Oracle. Si la conexión falla después del envío, se conserva el mismo identificador para reintentar sin duplicar.</p>
+    <p class="nota">Los registros pendientes y con conflicto permanecen guardados. No se sobrescribe ningún conteo existente en Oracle. Si se pierde la respuesta, reenvíe con el mismo identificador. Exporte una copia de seguridad antes de cerrar el equipo.</p>
     <div id="registros" class="registros"></div>
     <p id="mensajeSync" class="mensaje" role="status"></p>
   </section>
