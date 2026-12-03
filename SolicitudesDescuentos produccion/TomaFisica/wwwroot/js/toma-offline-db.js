@@ -1,4 +1,4 @@
-/* Almacenamiento local de Conteo Toma Física. Sólo se usa en este origen HTTPS.
+/* Almacenamiento local de Conteo Toma Física. Sólo en localhost.
  * Nunca se borran pendientes al cerrar sesión ni tras errores de sincronización. */
 (function () {
     'use strict';
@@ -104,6 +104,27 @@
         await done;
         return row;
     }
+    async function marcarParaEnvio(k, ids) {
+        const db = await abrir();
+        const tx = db.transaction('conteos','readwrite');
+        const done = terminado(tx);
+        const store = tx.objectStore('conteos');
+        try {
+            for (const id of ids) {
+                const row = await request(store.get(id));
+                if (row && row.clave === k && ['pendiente','error'].includes(row.estado)) {
+                    row.estado = 'incierto';
+                    row.ultimoError = 'Respaldo exportado para sincronización; no editar hasta aplicar el resultado.';
+                    store.put(row);
+                }
+            }
+            await done;
+        } catch (e) {
+            try { tx.abort(); } catch {}
+            await done.catch(()=>{});
+            throw e;
+        }
+    }
     async function actualizarEstado(id,estado,mensaje) {
         const db = await abrir();
         const tx = db.transaction('conteos','readwrite');
@@ -160,7 +181,14 @@
             const existePrep = await request(prepStore.get(k));
             // Si ya hay una preparación, conservarla; nunca sobrescribir
             // catálogos más recientes por un respaldo antiguo.
-            if (!existePrep) prepStore.put({...s,clave:k});
+            if (!existePrep) {
+                prepStore.put({...s,clave:k});
+            } else if (Date.parse(s.preparadoEn) > Date.parse(existePrep.preparadoEn)) {
+                const previas = await request(countStore.index('por_preparacion').getAll(k));
+                if (previas.some(x=>x.estado!=='sincronizado'))
+                    throw new Error('Esta toma tiene conteos locales no confirmados. Sincronice o resuelva los pendientes antes de actualizar la preparación.');
+                prepStore.put({...s,clave:k});
+            }
             for (const r of paquete.conteos) {
                 const existente = await request(countStore.index('por_fila').get(r.claveFila));
                 if (existente) {
@@ -222,6 +250,6 @@
     }
     window.TomaOfflineDB = {
         abrir, clave, guardarPreparacion, listarPreparaciones, obtenerPreparacion,
-        listarConteos, guardarConteo, actualizarEstado, eliminarConteo, restaurarRespaldo, aplicarResultado
+        listarConteos, guardarConteo, marcarParaEnvio, actualizarEstado, eliminarConteo, restaurarRespaldo, aplicarResultado
     };
 })();
