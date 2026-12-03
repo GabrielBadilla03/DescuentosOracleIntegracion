@@ -54,3 +54,14 @@ button:disabled,select:disabled,input:disabled { opacity:.55; cursor:not-allowed
  .cuadricula > div:nth-child(2) { grid-column:span 2; }
  .panel { padding:11px; }
 }
+/* Vista local de captura y consulta, usada sin conexión */
+[hidden] { display:none !important; }
+.modo-ventanas {display:flex;gap:7px;margin-bottom:12px;flex-wrap:wrap}
+.modo-ventanas .boton {flex:1}
+.acciones-consulta {display:flex;gap:8px;margin:12px 0}
+.consulta-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
+.registro-main small {margin-top:4px}
+@media(max-width:680px) {
+  .consulta-grid {grid-template-columns:1fr 1fr}
+  .consulta-grid>div:last-child {grid-column:1/-1}
+}
