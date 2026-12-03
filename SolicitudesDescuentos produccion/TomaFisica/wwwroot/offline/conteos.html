@@ -15,7 +15,7 @@
   </div>
   <div class="acciones-cabecera">
     <a class="boton secundario" id="volverOnline" href="../ConteoTomaFisica/Index">Volver a conteos en línea</a>
-    <button type="button" id="exportar" class="boton secundario">Exportar respaldo</button>
+    <button type="button" id="exportar" class="boton secundario">Exportar respaldo de seguridad</button>
     <button type="button" id="importar" class="boton secundario">Importar toma / respaldo</button>
     <button type="button" id="aplicarResultado" class="boton secundario">Aplicar resultado de sincronización</button>
     <input id="archivoResultado" type="file" accept=".json,application/json" hidden />
@@ -76,7 +76,7 @@
 
   <section class="panel">
     <div class="titulo-panel"><h2>Guardar y sincronizar registros</h2>
-      <button type="button" id="sincronizar" class="boton principal">Sincronizar manualmente</button></div>
+      <button type="button" id="sincronizar" class="boton principal" hidden>Sincronizar manualmente</button><button type="button" id="exportarSync" class="boton principal">Exportar para sincronizar en la web</button></div>
     <p class="nota" id="instruccionLocal" hidden>En esta aplicación local: exporte un respaldo, súbalo desde el sistema principal con «Sincronizar archivo local» y luego importe aquí el resultado descargado.</p>
     <div id="resumen" class="resumen"></div>
     <p class="nota">Los registros pendientes y con conflicto permanecen guardados. No se sobrescribe ningún conteo existente en Oracle. Si se pierde la respuesta, reenvíe con el mismo identificador. Exporte una copia de seguridad antes de cerrar el equipo.</p>
