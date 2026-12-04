@@ -93,11 +93,20 @@ $('sincronizarIis').addEventListener('click',async()=>{
     if(!confirm('¿Enviar '+pendientes.length+' conteos al servidor? Los existentes no serán sobrescritos.'))return;
     $('sincronizarIis').disabled=true;
     let ok=0, conflictos=0, errores=0, inciertos=0;
+    let detalleFallo = '';
+    const informarEnvio = (texto, error = false) => {
+        aviso(texto,error);
+        const destino=$('mensajeSync');
+        if(destino) {
+            destino.textContent=texto;
+            destino.className='mensaje'+(error?' error':' ok');
+        }
+    };
     try {
         // No existe conexión directa con la base. El POST llega al servidor IIS,
         // que ejecuta las validaciones y la transacción Oracle.
         for(const op of pendientes){
-            aviso('Sincronizando '+(ok+conflictos+errores+inciertos+1)+' de '+pendientes.length+'...');
+            informarEnvio('Sincronizando '+(ok+conflictos+errores+inciertos+1)+' de '+pendientes.length+'...');
             let respuesta, datos;
             try {
                 respuesta=await api('sincronizar',{method:'POST',
@@ -109,7 +118,9 @@ $('sincronizarIis').addEventListener('click',async()=>{
                     })});
                 datos=await respuesta.json().catch(()=>null);
             } catch(e) {
-                await DB.actualizarEstado(op.idOperacion,'incierto','Sin confirmación desde IIS; reenviar con el mismo identificador.');
+                detalleFallo = 'Sin respuesta del servidor: '+e.message;
+                await DB.actualizarEstado(op.idOperacion,'incierto',
+                    'Sin confirmación desde IIS; reenviar con el mismo identificador.');
                 inciertos++;
                 break;
             }
@@ -123,16 +134,22 @@ $('sincronizarIis').addEventListener('click',async()=>{
                 await DB.actualizarEstado(op.idOperacion,'error',datos?.mensaje||'Validación rechazada.');
                 errores++;
             } else {
-                await DB.actualizarEstado(op.idOperacion,'incierto',datos?.mensaje||'No se confirmó respuesta; reintentar con el mismo ID.');
+                detalleFallo = (datos?.codigo ? datos.codigo+' · ' : '') +
+                    (datos?.mensaje || 'El servidor respondió HTTP '+respuesta.status+
+                     '. No se pudo confirmar el registro.');
+                await DB.actualizarEstado(op.idOperacion,'incierto',detalleFallo);
                 inciertos++;
                 break;
             }
         }
         document.dispatchEvent(new CustomEvent('tomafisica:sync-fin',{detail:{clave,ok,conflictos,errores,inciertos}}));
         document.dispatchEvent(new CustomEvent('tomafisica:preparada',{detail:{clave,permanecer:true}}));
-        aviso('Sincronización: '+ok+' confirmados, '+conflictos+' conflictos, '+
-            errores+' errores, '+inciertos+' sin confirmar.',conflictos+errores+inciertos>0);
-    } catch(e) {aviso(e.message,true);}
+        informarEnvio('Sincronización: '+ok+' confirmados, '+conflictos+' conflictos, '+
+            errores+' errores, '+inciertos+' sin confirmar.'+
+            (detalleFallo ? '\nEnvío detenido: '+detalleFallo+
+              '\nLos conteos no confirmados siguen guardados localmente. Corrija el servidor y reintente.' : ''),
+            conflictos+errores+inciertos>0);
+    } catch(e) {informarEnvio('No se completó la sincronización: '+e.message,true);}
     finally {$('sincronizarIis').disabled=false;}
 });
 api('estado').then(x=>x.json()).then(x=>{if(x.ok&&x.usuario){setConectado(true,x.usuario);document.dispatchEvent(new CustomEvent('tomafisica:sesion-recuperada',{detail:{usuario:x.usuario}}));return listar();}})
