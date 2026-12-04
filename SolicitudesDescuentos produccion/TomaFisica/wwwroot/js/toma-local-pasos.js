@@ -15,7 +15,11 @@ function activar(nombre) {
     }
     if (nombre === 'tomas' && !sesion && !preparada) nombre='acceso';
     actual=nombre;
-    if(nombre==='acceso') $('formLoginIis').hidden=false;
+    if (nombre==='acceso') {
+        // Con sesión caducada o no iniciada siempre presentar acceso de verdad.
+        $('formLoginIis').hidden = false;
+        $('usuarioIis').focus({preventScroll:true});
+    }
     document.querySelectorAll('[data-paso]').forEach(x=>{x.hidden=x.dataset.paso!==nombre;});
     $('tituloPaso').textContent=titulos[nombre];
     const menu=$('navegacionInferior');
@@ -43,6 +47,11 @@ document.addEventListener('tomafisica:sesion',()=>{
     sesion=true;
     activar(rutaPendiente || 'tomas');
     rutaPendiente=null;
+});
+document.addEventListener('tomafisica:sesion-cerrada',()=>{
+    sesion=false;
+    rutaPendiente=null;
+    activar('acceso');
 });
 document.addEventListener('tomafisica:sesion-recuperada',()=>{
     sesion=true;
@@ -72,7 +81,9 @@ try {
     const response=await fetch('/api/estado',{cache:'no-store'});
     const info=await response.json();
     sesion=Boolean(info.ok&&info.usuario);
-    activar(preparada?'captura':sesion?'tomas':'acceso');
+    // Al abrir el ejecutable siempre mostrar login si no existe sesión remota.
+    // Los conteos locales se abren sin conexión con «Continuar con toma descargada».
+    activar(sesion?'tomas':'acceso');
 } catch {
     activar('acceso');
 }
