@@ -128,7 +128,7 @@ public sealed class RemoteTomaService : IDisposable
             });
             using var login = await client.PostAsync("Account/Login", formulario, ct);
             // El login válido redirige a TomaFisica/Menu; un login incorrecto devuelve el formulario 200.
-            if (login.StatusCode is not (HttpStatusCode.Redirect or HttpStatusCode.Found or HttpStatusCode.SeeOther) ||
+            if ((int)login.StatusCode is not (302 or 303) ||
                 !((login.Headers.Location?.ToString() ?? "").Contains("TomaFisica", StringComparison.OrdinalIgnoreCase)))
                 return Results.Json(new { ok = false, mensaje = "Usuario o contraseña inválidos en TomaFisica del servidor." }, statusCode: 401);
             using var identidad = await client.GetAsync("ConteoTomaFisica/OfflineIdentidad", ct);
@@ -145,7 +145,7 @@ public sealed class RemoteTomaService : IDisposable
             _token = root.GetProperty("token").GetString();
             // HttpClient no es thread-safe respecto a cookies mutables en paralelo:
             // el gate serializa todas las llamadas al proxy.
-            _cliente = NuevoClienteTransferido(client);
+            _cliente = client;
             return Results.Ok(new { ok = true, usuario = _usuario, cia = _cia, sucursal = _sucursal });
         }
         catch (JsonException)
@@ -156,7 +156,6 @@ public sealed class RemoteTomaService : IDisposable
         finally { _gate.Release(); }
     }
 
-    private static HttpClient NuevoClienteTransferido(HttpClient client) => client;
 
     public async Task<IResult> PasarAsync(string path, CancellationToken ct)
     {
