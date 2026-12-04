@@ -121,77 +121,214 @@
         span.textContent=texto==null||texto==='' ? '-' : String(texto);
         celda.appendChild(span);
     }
+    // Tarjetas de consulta con la estructura visual de ConteoTomaFisica/Index
+    // (consulta-item, consulta-conteos y editor desplegable).
+    function crearConteoLocal(etiqueta, valor, activo) {
+        const box = document.createElement('div');
+        box.className = 'consulta-conteo' + (activo ? ' activo' : '');
+        const label = document.createElement('div');
+        label.className = 'consulta-conteo-label';
+        label.textContent = etiqueta;
+        const dato = document.createElement('div');
+        dato.className = 'consulta-conteo-valor';
+        dato.textContent = valor === null || valor === undefined || valor === '' ? '-' : String(valor);
+        box.append(label,dato);
+        return box;
+    }
+    function validarEdicionLocal(fila, cantidadEntrada, origenEntrada, batchEntrada) {
+        if (!snapshot || fila.clave !== snapshot.clave || !['pendiente','error'].includes(fila.estado))
+            throw new Error('Solo es posible editar conteos locales pendientes o con error.');
+        const localiza = upper(fila.localiza);
+        const articuloKey = upper(fila.codigoArticulo);
+        if (!localizaciones.has(localiza) || !articulos.has(articuloKey))
+            throw new Error('La localización o el artículo no existen en la preparación descargada.');
+        const referencia = previos.get(filaKey(localiza,articuloKey));
+        const modo = String(snapshot.modo);
+        if (modo === '2' && referencia?.conteo1 == null)
+            throw new Error('No existe Conteo 1 confirmado para esta línea.');
+        if (modo === '3' && referencia?.conteo2 == null)
+            throw new Error('No existe Conteo 2 confirmado para esta línea.');
+        const contado = modo === '1' ? referencia?.conteo1 : modo === '2' ? referencia?.conteo2 : referencia?.conteo3;
+        if (contado != null) throw new Error('Este conteo ya estaba registrado en Oracle.');
+        const cantidad = String(cantidadEntrada ?? '').trim().replace(',','.');
+        if (!/^[0-9]{1,10}(?:\.[0-9]{1,4})?$/.test(cantidad) || Number(cantidad)>=10000000000)
+            throw new Error('La cantidad debe ser cero o positiva, con máximo 4 decimales.');
+        const origen = String(origenEntrada ?? '').trim();
+        if (modo === '1' && !origen) throw new Error('El origen es obligatorio para Conteo 1.');
+        if (origen && !origenes.has(origen)) throw new Error('Origen no válido.');
+        const batch = upper(batchEntrada);
+        const articulo = articulos.get(articuloKey);
+        if (articulo.requiereBatch && !batch) throw new Error('Este artículo requiere batch.');
+        if (batch.length > 30) throw new Error('El batch no puede superar 30 caracteres.');
+        if (articulo.requiereBatch && !batches.has(batch+'|'+articuloKey))
+            throw new Error('El batch no existe para este artículo en PRDBATCH.');
+        return {secuencia:snapshot.secuencia,modo,localiza,codigoArticulo:articuloKey,cantidad,origen,batch};
+    }
+    function crearEditorLocal(fila, contenedor, botonEditar) {
+        // No toca Oracle: conserva el idOperacion y actualiza IndexedDB.
+        if (!['pendiente','error'].includes(fila.estado)) return;
+        const editor = document.createElement('div');
+        editor.className = 'consulta-editar';
+        const titulo = document.createElement('div');
+        titulo.className = 'consulta-articulo';
+        titulo.textContent = 'Editar línea · ' + fila.codigoArticulo + ' · ' + fila.localiza;
+        const grid = document.createElement('div');
+        grid.className = 'consulta-editar-grid';
+        function campo(etiqueta, control) {
+            const wrapper = document.createElement('div');
+            const label = document.createElement('label');
+            label.className = 'campo-label';
+            label.textContent = etiqueta;
+            wrapper.append(label,control);
+            return wrapper;
+        }
+        const cantidad = document.createElement('input');
+        cantidad.className = 'form-control';
+        cantidad.inputMode = 'decimal';
+        cantidad.value = String(fila.cantidad ?? '');
+        const origen = document.createElement('select');
+        origen.className = 'form-select';
+        const vacio = document.createElement('option');
+        vacio.value = '';
+        vacio.textContent = 'Seleccione origen';
+        origen.appendChild(vacio);
+        for (const o of snapshot.origenes || []) {
+            const opt = document.createElement('option');
+            opt.value = String(o.codigo);
+            opt.textContent = o.descripcion ? o.codigo+' - '+o.descripcion : String(o.codigo);
+            origen.appendChild(opt);
+        }
+        origen.value = String(fila.origen ?? '');
+        const batch = document.createElement('input');
+        batch.className = 'form-control text-uppercase';
+        batch.maxLength = 30;
+        batch.value = fila.batch || '';
+        grid.append(campo('Cantidad',cantidad), campo('Origen',origen), campo('Batch',batch));
+        const acciones = document.createElement('div');
+        acciones.className = 'consulta-editor-acciones';
+        const guardar = document.createElement('button');
+        guardar.type = 'button';
+        guardar.textContent = 'Guardar cambios';
+        const cancelar = document.createElement('button');
+        cancelar.type = 'button';
+        cancelar.className = 'cancelar';
+        cancelar.textContent = 'Cancelar';
+        const respuesta = document.createElement('div');
+        respuesta.className = 'mensaje';
+        respuesta.setAttribute('role','status');
+        acciones.append(guardar,cancelar);
+        editor.append(titulo,grid,acciones,respuesta);
+        contenedor.append(editor);
+        botonEditar.disabled = true;
+        cancelar.addEventListener('click',()=>{editor.remove();botonEditar.disabled=false;});
+        guardar.addEventListener('click',async()=>{
+            guardar.disabled = true;
+            try {
+                const editado = validarEdicionLocal(fila,cantidad.value,origen.value,batch.value);
+                await DB.guardarConteo(snapshot.clave,editado);
+                await refrescarFilas();
+                mensaje('mensajeConsultaLocal','Línea actualizada localmente. Todavía no se ha enviado a Oracle.','ok');
+            } catch(error) {
+                respuesta.textContent = error.message;
+                respuesta.className = 'mensaje error';
+                guardar.disabled = false;
+            }
+        });
+        cantidad.focus();
+    }
+    function crearTarjetaConsulta(fila) {
+        const item = document.createElement('div');
+        item.className = 'consulta-item';
+        const cabecera = document.createElement('div');
+        cabecera.className = 'consulta-cabecera';
+        const loc = document.createElement('div');
+        loc.className = 'consulta-localiza';
+        loc.textContent = fila.localiza || '';
+        const art = document.createElement('div');
+        art.className = 'consulta-articulo';
+        art.textContent = fila.codigoArticulo || '';
+        const acciones = document.createElement('div');
+        acciones.className = 'consulta-acciones-fila';
+        if (fila.estado === 'pendiente' || fila.estado === 'error') {
+            const editar = document.createElement('button');
+            editar.type = 'button';
+            editar.textContent = 'Editar línea';
+            editar.addEventListener('click',()=>crearEditorLocal(fila,item,editar));
+            const eliminar = document.createElement('button');
+            eliminar.type = 'button';
+            eliminar.className = 'peligro';
+            eliminar.textContent = snapshot.modo === '1' ? 'Eliminar C1' :
+                snapshot.modo === '2' ? 'Eliminar C2' : 'Eliminar Verif.';
+            eliminar.addEventListener('click',async()=>{
+                if(!confirm('¿Eliminar este conteo pendiente de ' + fila.codigoArticulo +
+                    ' en ' + fila.localiza + '?')) return;
+                await DB.eliminarConteo(fila.idOperacion);
+                await refrescarFilas();
+            });
+            acciones.append(editar,eliminar);
+        }
+        cabecera.append(loc,art,acciones);
+        const descripcion = document.createElement('div');
+        descripcion.className = 'consulta-descripcion';
+        descripcion.textContent = articulos.get(upper(fila.codigoArticulo))?.descripcion || '-';
+        const conteos = document.createElement('div');
+        conteos.className = 'consulta-conteos';
+        const referencia = previos.get(filaKey(fila.localiza,fila.codigoArticulo));
+        const valores = [referencia?.conteo1,referencia?.conteo2,referencia?.conteo3];
+        if (fila.estado !== 'oracle') valores[Number(snapshot.modo)-1] = fila.cantidad;
+        conteos.append(
+            crearConteoLocal('Conteo 1',valores[0],snapshot.modo==='1'),
+            crearConteoLocal('Conteo 2',valores[1],snapshot.modo==='2'),
+            crearConteoLocal('Verificación',valores[2],snapshot.modo==='3')
+        );
+        const extra = document.createElement('div');
+        extra.className = 'consulta-extra';
+        extra.textContent = 'Origen: '+(fila.origen || '-')+' · Batch: '+(fila.batch || '-');
+        const estado = document.createElement('div');
+        estado.className = 'consulta-estado '+fila.estado;
+        estado.textContent = fila.estado === 'oracle' ? 'Registrado en Oracle · solo consulta' :
+            fila.estado === 'sincronizado' ? 'Sincronizado · solo consulta' :
+            fila.estado === 'conflicto' || fila.estado === 'incierto' ? 'Bloqueado: '+fila.estado :
+            'Local: '+fila.estado;
+        item.append(cabecera,descripcion,conteos,extra,estado);
+        return item;
+    }
     async function consultarLocal() {
         const lista = $('listaConsultaLocal');
         lista.replaceChildren();
         if (!snapshot) {
-            $('mensajeConsultaLocal').textContent='Importe una toma para consultar.';
+            $('mensajeConsultaLocal').textContent='Seleccione una toma preparada.';
             return;
         }
         const localiza = upper($('consultaLocaliza').value);
         const codigoEntrada = upper($('consultaCodigo').value);
         const codigo = codigos.get(codigoEntrada) || codigoEntrada;
         const filtroEstado = $('consultaEstado').value;
-        const localMap = new Map(filas.map(x => [filaKey(x.localiza,x.codigoArticulo),x]));
+        const localMap = new Map(filas.map(x=>[filaKey(x.localiza,x.codigoArticulo),x]));
         const resultados = [];
-        // Mostrar tanto registros de Oracle (instantánea descargada) como locales,
-        // al igual que la consulta de la página web anterior.
         for (const remoto of snapshot.detalles || []) {
             const key = filaKey(remoto.localiza,remoto.articulo);
             if (localMap.has(key)) continue;
-            resultados.push({localiza:remoto.localiza,codigoArticulo:remoto.articulo,
+            resultados.push({
+                localiza:remoto.localiza,codigoArticulo:remoto.articulo,
                 conteo1:remoto.conteo1,conteo2:remoto.conteo2,conteo3:remoto.conteo3,
-                origen:remoto.origen,batch:remoto.batch,estado:'oracle'});
+                origen:remoto.origen,batch:remoto.batch,estado:'oracle'
+            });
         }
         resultados.push(...filas);
         const visibles = resultados.filter(x=>
             (!localiza || upper(x.localiza).includes(localiza)) &&
             (!codigo || upper(x.codigoArticulo).includes(codigo)) &&
             (!filtroEstado || x.estado===filtroEstado));
-        const limite = 200;
-        $('mensajeConsultaLocal').textContent = visibles.length+
-            ' registros: datos de Oracle descargados + capturas de este equipo.'+
-            (visibles.length>limite?' Se muestran los primeros '+limite+'; filtre para encontrar otros.':'');
-        for (const x of visibles.slice(0,limite).reverse()) {
-            const card=document.createElement('div');card.className='registro';
-            const descripcion=articulos.get(upper(x.codigoArticulo))?.descripcion || '';
-            const info=document.createElement('div');info.className='registro-main';
-            const principal=document.createElement('strong');
-            const cantidad = x.estado==='oracle' ? '-' : x.cantidad;
-            principal.textContent=x.localiza+' · '+x.codigoArticulo+
-                (x.estado==='oracle'?' · En Oracle':' · Cantidad '+cantidad);
-            const secundario=document.createElement('small');
-            secundario.textContent=descripcion+' · Origen '+(x.origen ?? '-')+
-                ' · Batch '+(x.batch || '-')+' · '+x.estado;
-            const conteos=document.createElement('small');
-            if (x.estado==='oracle') {
-                conteos.textContent='Conteo 1: '+(x.conteo1 ?? '-')+
-                    ' · Conteo 2: '+(x.conteo2 ?? '-')+
-                    ' · Verificación: '+(x.conteo3 ?? '-');
-            } else {
-                conteos.textContent='Etapa '+x.modo+' · '+x.cantidad+
-                    (x.ultimoError ? ' · '+x.ultimoError : '');
-            }
-            info.append(principal,secundario,conteos);
-            card.append(info);
-            if (x.estado==='pendiente'||x.estado==='error') {
-                const editar=document.createElement('button');
-                editar.type='button';editar.className='boton pequeno secundario';
-                editar.textContent='Editar pendiente';
-                editar.onclick=()=>{
-                    $('localiza').value=x.localiza;
-                    $('codigo').value=x.codigoArticulo;
-                    $('cantidad').value=x.cantidad;
-                    $('origen').value=x.origen || '';
-                    $('batch').value=x.batch || '';
-                    mostrarVentana('capturar');
-                    previsualizar();
-                    $('cantidad').focus();
-                };
-                card.append(editar);
-            }
-            lista.append(card);
-        }
+        const limite=200;
+        const titulo = $('tituloResultadoLocal');
+        titulo.textContent='Conteo '+snapshot.modo+' · Registros: '+visibles.length+
+            (visibles.length > limite ? ' · Máximo 200, utilice filtros' : '');
+        $('mensajeConsultaLocal').textContent=visibles.length ?
+            'Resultados locales y registros descargados de Oracle.' :
+            'No se encontraron conteos con los filtros indicados.';
+        for (const x of visibles.slice(0,limite).reverse())
+            lista.appendChild(crearTarjetaConsulta(x));
     }
     async function refrescarFilas() {
         if (!snapshot) return;
