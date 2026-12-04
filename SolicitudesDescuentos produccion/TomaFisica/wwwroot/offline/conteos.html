@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#b8202b">
 <title>Toma Física · Handheld</title>
-<link rel="stylesheet" href="conteos.css?v=handheld-20261204-4">
+<link rel="stylesheet" href="conteos.css?v=web-conteo-1">
 <style>
 /* Estilo mínimo de navegación incluido aquí para evitar botones nativos durante caché vieja. */
 [hidden] { display: none !important; }
@@ -71,50 +71,111 @@
     <p class="nota">Conteo 2 y Verificación requieren descargar una preparación nueva después de sincronizar la etapa anterior.</p>
   </section>
 
-  <!-- PASO 3: Pantalla compacta de escáner/captura. -->
-  <section class="panel paso" id="pasoCaptura" data-paso="captura" hidden>
-    <div class="titulo-panel"><h2>3. Capturar conteo</h2><span id="pendientes" class="contador">0 pendientes</span></div>
-    <div id="datosToma" class="detalle-toma"></div>
-    <button type="button" id="cambiarToma" class="enlace-accion">Cambiar toma</button>
-    <div id="panelCaptura">
-      <nav class="nav-compat" hidden>
-        <button id="tabCapturar" type="button" class="boton principal" aria-selected="true">Capturar</button>
-        <button id="tabConsultar" type="button" class="boton secundario" aria-selected="false">Consultar</button>
-      </nav>
-      <div id="capturarContenido">
-        <form id="formCaptura" autocomplete="off">
-          <div class="cuadricula">
-            <div><label for="localiza">Localización</label><input id="localiza" maxlength="15" required placeholder="Escanear ubicación" autocapitalize="characters" spellcheck="false"></div>
-            <div><label for="codigo">Artículo / código de barras</label><input id="codigo" maxlength="100" required placeholder="Escanear artículo" spellcheck="false"></div>
-            <div><label for="cantidad">Cantidad</label><input id="cantidad" inputmode="decimal" placeholder="0.0000" required></div>
-            <div><label for="origen">Origen</label><select id="origen"><option value="">Seleccione</option></select></div>
-            <div><label for="batch">Batch</label><input id="batch" maxlength="30" autocapitalize="characters" spellcheck="false" placeholder="Opcional"></div>
+  <!-- PASOS 3 y 4: distribución de la vista web ConteoTomaFisica/Index. -->
+  <section class="paso toma-page web-conteo" id="pasoCaptura" data-paso="captura" hidden>
+    <h2 class="h5 mb-2">Conteo Toma Física</h2>
+    <div class="toma-ventanas">
+      <button id="btnCapturaWeb" type="button" class="toma-ventana-btn activo">Capturar</button>
+      <button id="btnConsultaWeb" type="button" class="toma-ventana-btn">Consultar</button>
+      <button id="cambiarToma" type="button" class="toma-ventana-btn">Volver</button>
+    </div>
+    <div class="toma-card">
+      <div class="card-body">
+        <div class="info-grid" id="infoLocal">
+          <div class="info-item"><div class="info-label">Secuencia</div><div id="infoSecuenciaLocal" class="info-value">-</div></div>
+          <div class="info-item"><div class="info-label">Bodega</div><div id="infoBodegaLocal" class="info-value">-</div></div>
+          <div class="info-item"><div class="info-label">Etapa</div><div id="infoTipoLocal" class="info-value">-</div></div>
+          <div class="info-item"><div class="info-label">Estado</div><div id="infoEstadoLocal" class="info-value">Offline</div></div>
+        </div>
+        <div id="datosToma" class="detalle-toma-local"></div>
+      </div>
+    </div>
+    <div class="toma-card" id="panelCaptura">
+      <div class="card-body">
+        <div class="cabecera-captura">
+          <span id="instruccionCapturaLocal" class="instruccion">Localización → artículo → cantidad. Origen obligatorio en Conteo 1.</span>
+          <span id="pendientes" class="badge-guardados">0 pendientes</span>
+        </div>
+        <nav class="nav-compat" hidden>
+          <button id="tabCapturar" type="button" class="boton principal" aria-selected="true">Capturar</button>
+          <button id="tabConsultar" type="button" class="boton secundario" aria-selected="false">Consultar</button>
+        </nav>
+        <div id="capturarContenido">
+          <form id="formCaptura" autocomplete="off">
+            <div class="captura-principal">
+              <div>
+                <label for="localiza" class="campo-label">Localización</label>
+                <input id="localiza" class="form-control text-uppercase" maxlength="15" required
+                       placeholder="Localización" autocapitalize="characters" spellcheck="false">
+              </div>
+              <div>
+                <label for="codigo" class="campo-label">Artículo / Código de barras</label>
+                <input id="codigo" class="form-control" maxlength="100" required
+                       placeholder="Escanee o digite" spellcheck="false">
+              </div>
+            </div>
+            <div id="mensajeLocalizaLocal" class="mensaje" role="status"></div>
+            <div id="descripcionArticulo" class="descripcion-articulo">Escanee un artículo o código de barras.</div>
+            <div id="metaArticuloLocal" class="meta-articulo"></div>
+            <div class="captura-secundaria">
+              <div>
+                <label for="cantidad" class="campo-label">Cantidad</label>
+                <input id="cantidad" class="form-control" inputmode="decimal" placeholder="0" required>
+              </div>
+              <div>
+                <label for="origen" id="labelOrigenLocal" class="campo-label">Origen (obligatorio)</label>
+                <select id="origen" class="form-select"><option value="">Seleccione origen</option></select>
+              </div>
+              <div>
+                <label for="batch" id="labelBatchLocal" class="campo-label">Batch (opcional)</label>
+                <input id="batch" class="form-control text-uppercase" maxlength="30"
+                       autocapitalize="characters" spellcheck="false" placeholder="Batch">
+              </div>
+            </div>
+            <button type="submit" id="guardar" class="btn-guardar-web">Guardar conteo</button>
+            <div id="mensajeCaptura" class="mensaje" role="status"></div>
+          </form>
+          <div id="ultimosContenedor" class="ultimos-contenedor" hidden>
+            <div class="instruccion">Capturas de esta sesión</div>
+            <div id="ultimosLista" class="ultimos-lista"></div>
           </div>
-          <p id="descripcionArticulo" class="descripcion">Escanee o digite un artículo.</p>
-          <p id="mensajeCaptura" class="mensaje" role="status"></p>
-          <button type="submit" class="boton principal ancho" id="guardar">Guardar conteo</button>
-        </form>
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- PASO 4: Consulta separada de la captura. -->
-  <section class="panel paso" id="pasoConsulta" data-paso="consulta" hidden>
-    <h2>4. Consultar conteos</h2>
-    <div id="consultarContenido">
-      <div class="cuadricula consulta-grid">
-        <div><label for="consultaLocaliza">Localización</label><input id="consultaLocaliza" placeholder="Todas"></div>
-        <div><label for="consultaCodigo">Artículo / código de barras</label><input id="consultaCodigo" placeholder="Todos"></div>
-        <div><label for="consultaEstado">Estado</label>
-          <select id="consultaEstado"><option value="">Todos</option><option value="pendiente">Pendientes</option><option value="incierto">Inciertos</option><option value="error">Errores</option><option value="conflicto">Conflictos</option><option value="sincronizado">Sincronizados</option></select>
+  <section class="paso toma-page web-conteo" id="pasoConsulta" data-paso="consulta" hidden>
+    <h2 class="h5 mb-2">Conteo Toma Física</h2>
+    <div class="toma-ventanas">
+      <button id="btnCapturaDesdeConsulta" type="button" class="toma-ventana-btn">Capturar</button>
+      <button type="button" class="toma-ventana-btn activo">Consultar</button>
+      <button id="btnTomaDesdeConsulta" type="button" class="toma-ventana-btn">Volver</button>
+    </div>
+    <div class="toma-card">
+      <div class="card-body">
+        <div id="consultarContenido">
+          <div class="consulta-filtros">
+            <div><label for="consultaLocaliza" class="campo-label">Localización</label>
+              <input id="consultaLocaliza" class="form-control" maxlength="15" placeholder="Opcional"></div>
+            <div><label for="consultaCodigo" class="campo-label">Artículo / Código de barras</label>
+              <input id="consultaCodigo" class="form-control" placeholder="Opcional"></div>
+          </div>
+          <div class="consulta-acciones">
+            <button id="btnBuscarLocal" type="button" class="btn-consulta-web">Consultar</button>
+            <button id="btnLimpiarLocal" type="button" class="btn-limpiar-web">Limpiar</button>
+            <select id="consultaEstado" class="form-select estado-filtro" aria-label="Filtrar estado">
+              <option value="">Todos los estados</option>
+              <option value="pendiente">Pendientes</option><option value="incierto">Inciertos</option>
+              <option value="error">Errores</option><option value="conflicto">Conflictos</option>
+              <option value="sincronizado">Sincronizados</option>
+              <option value="oracle">En Oracle</option>
+            </select>
+          </div>
+          <div id="mensajeConsultaLocal" class="mensaje" role="status"></div>
+          <div id="tituloResultadoLocal" class="instruccion"></div>
+          <div id="listaConsultaLocal" class="consulta-lista"></div>
         </div>
       </div>
-      <div class="acciones-consulta">
-        <button id="btnBuscarLocal" type="button" class="boton principal">Buscar</button>
-        <button id="btnLimpiarLocal" type="button" class="boton secundario">Limpiar</button>
-      </div>
-      <p id="mensajeConsultaLocal" class="nota" role="status"></p>
-      <div id="listaConsultaLocal" class="registros"></div>
     </div>
   </section>
 
@@ -152,8 +213,8 @@
   <button type="button" data-ir="sync">Enviar</button>
 </nav>
 <script src="../js/toma-offline-db.js" defer></script>
-<script src="../js/toma-offline-ui.js?v=handheld-20261204-4" defer></script>
+<script src="../js/toma-offline-ui.js?v=web-conteo-1" defer></script>
 <script src="../js/toma-local-api.js?v=handheld-20261204-3" defer></script>
-<script src="../js/toma-local-pasos.js?v=handheld-20261204-2" defer></script>
+<script src="../js/toma-local-pasos.js?v=web-conteo-1" defer></script>
 </body>
 </html>
