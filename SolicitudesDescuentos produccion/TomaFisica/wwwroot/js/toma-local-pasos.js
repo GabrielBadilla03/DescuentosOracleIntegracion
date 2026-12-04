@@ -54,6 +54,7 @@ document.addEventListener('tomafisica:preparada',async ev=>{
 });
 document.addEventListener('tomafisica:sync-fin',()=>{activar('sync');});
 $('continuarOffline').addEventListener('click',()=>activar('captura'));
+$('irLoginTomas').addEventListener('click',()=>activar('acceso'));
 $('abrirTomaLocal').addEventListener('click',async()=>{
     if(await detectarPreparaciones()) activar('captura');
 });
