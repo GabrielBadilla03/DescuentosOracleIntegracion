@@ -11,5 +11,6 @@
     <Content Include="../wwwroot/js/toma-offline-db.js" Link="wwwroot/js/toma-offline-db.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../wwwroot/js/toma-offline-ui.js" Link="wwwroot/js/toma-offline-ui.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../wwwroot/imagenes/lanco.png" Link="wwwroot/imagenes/lanco.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../wwwroot/js/toma-local-api.js" Link="wwwroot/js/toma-local-api.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
