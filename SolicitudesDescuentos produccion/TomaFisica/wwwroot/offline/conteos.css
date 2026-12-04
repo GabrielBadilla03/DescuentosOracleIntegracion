@@ -253,3 +253,9 @@ body { background:#f3f4f6; padding-bottom:env(safe-area-inset-bottom); }
  .web-conteo .consulta-acciones-fila button {font-size:.7rem;padding:3px 5px}
  .web-conteo .cabecera-captura {align-items:flex-start}
 }
+
+/* La pantalla web ocupa el área del conteo, sin el padding grande del asistente. */
+.handheld-main .web-conteo { padding:0 4px; margin:4px auto 12px; border-radius:0; }
+@media(max-width:767.98px) {
+  .handheld-main .web-conteo { padding:0 1px; }
+}
