@@ -210,7 +210,7 @@ public sealed class RemoteTomaService : IDisposable
         var body = await response.Content.ReadAsStringAsync(ct);
         if (body.TrimStart().StartsWith("<", StringComparison.Ordinal))
             return Results.Json(new { ok = false, mensaje = "IIS devolvió HTML en lugar de JSON. Compruebe login y URL." }, statusCode: 502);
-        return Results.Content(body, "application/json", statusCode: (int)response.StatusCode);
+        return Results.Text(body, "application/json", statusCode: (int)response.StatusCode);
     }
     public void Dispose() { Limpiar(); _gate.Dispose(); }
 }
