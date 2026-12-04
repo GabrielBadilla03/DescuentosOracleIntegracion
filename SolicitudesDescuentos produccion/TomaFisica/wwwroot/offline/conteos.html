@@ -24,6 +24,30 @@
 </header>
 <main>
   <p class="alerta" id="avisoGeneral" role="status">Abriendo almacenamiento local...</p>
+  <section class="panel" id="panelConexionWeb">
+    <div class="titulo-panel"><h2>Conexión al servidor TOMAFIS (IIS)</h2><span id="estadoIis" class="contador">Sin iniciar sesión</span></div>
+    <p class="nota">La app Windows no accede a Oracle. Autentíquese contra el servidor web para descargar una toma o enviar los conteos; una vez preparada, la captura funciona sin internet.</p>
+    <form id="formLoginIis" autocomplete="on">
+      <div class="cuadricula">
+        <div><label for="usuarioIis">Usuario de Toma Física</label><input id="usuarioIis" autocomplete="username" required></div>
+        <div><label for="passwordIis">Contraseña</label><input id="passwordIis" type="password" autocomplete="current-password" required></div>
+        <div><label>&nbsp;</label><button type="submit" class="boton principal" id="entrarIis">Ingresar mediante web</button></div>
+      </div>
+    </form>
+    <p id="mensajeConexion" class="mensaje" role="status"></p>
+    <div id="opcionesServidor" hidden>
+      <div class="fila-seleccion">
+        <div><label for="tomasIis">Tomas disponibles (servidor)</label><select id="tomasIis"></select></div>
+        <div><label for="etapaIis">Etapa a descargar</label><select id="etapaIis"><option value="1">Conteo 1</option><option value="2">Conteo 2</option><option value="3">Verificación</option></select></div>
+      </div>
+      <div class="acciones-consulta">
+        <button type="button" class="boton secundario" id="actualizarTomasIis">Actualizar tomas</button>
+        <button type="button" class="boton principal" id="prepararTomaIis">Descargar y preparar offline</button>
+        <button type="button" class="boton secundario" id="salirIis">Cerrar sesión web</button>
+      </div>
+      <p class="nota">La preparación se descarga por API y se almacena localmente solo para el conteo, sin instalar ni replicar tablas Oracle.</p>
+    </div>
+  </section>
   <section class="panel">
     <div class="modo-ventanas" role="group" aria-label="Etapa de la toma">
       <button type="button" class="boton principal" data-etapa="1">Conteo 1</button>
@@ -81,7 +105,7 @@
 
   <section class="panel">
     <div class="titulo-panel"><h2>Guardar y sincronizar registros</h2>
-      <button type="button" id="sincronizar" class="boton principal" hidden>Sincronizar manualmente</button><button type="button" id="exportarSync" class="boton principal">Exportar para sincronizar en la web</button></div>
+      <button type="button" id="sincronizar" class="boton principal" hidden>Sincronizar manualmente</button><button type="button" id="sincronizarIis" class="boton principal">Sincronizar con IIS</button><button type="button" id="exportarSync" class="boton principal">Exportar para sincronizar en la web</button></div>
     <p class="nota" id="instruccionLocal" hidden>En esta aplicación local: exporte un respaldo, súbalo desde el sistema principal con «Sincronizar archivo local» y luego importe aquí el resultado descargado.</p>
     <div id="resumen" class="resumen"></div>
     <p class="nota">Los registros pendientes y con conflicto permanecen guardados. No se sobrescribe ningún conteo existente en Oracle. Si se pierde la respuesta, reenvíe con el mismo identificador. Exporte una copia de seguridad antes de cerrar el equipo.</p>
@@ -91,5 +115,6 @@
 </main>
 <script src="../js/toma-offline-db.js" defer></script>
 <script src="../js/toma-offline-ui.js" defer></script>
+<script src="../js/toma-local-api.js" defer></script>
 </body>
 </html>
