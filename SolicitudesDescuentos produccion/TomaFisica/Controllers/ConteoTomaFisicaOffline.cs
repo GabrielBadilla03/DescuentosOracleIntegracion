@@ -373,8 +373,18 @@ VALUES (:id, :usuario, :cia, :sucursal, :secuencia, :modo,
         }
         catch (OracleException ex) when (ex.Number == 942)
         {
+            _context.ChangeTracker.Clear();
+            // ORA-00942 puede proceder de cualquier tabla del flujo.
+            // Registrar excepción en IIS para localizar el objeto sin exponer SQL al cliente.
+            logger.LogError(ex,
+                "ORA-00942 durante sincronización offline {IdOperacion} toma {Secuencia}. " +
+                "Verificar existencia y permisos de TOMAFIS.INV_OFFLINE_SYNC y demás tablas utilizadas.",
+                id, operacion.Secuencia);
             return StatusCode(503, new { ok = false,
-                mensaje = "Falta crear TOMAFIS.INV_OFFLINE_SYNC o conceder sus permisos. Ejecute el script de instalación." });
+                codigo = "ORA-00942",
+                mensaje = "El servidor Oracle no encuentra o no tiene permisos para una tabla requerida. " +
+                          "Compruebe TOMAFIS.INV_OFFLINE_SYNC y los permisos de la cuenta de IIS. " +
+                          "El conteo no se confirmó y permanece en el dispositivo." });
         }
         catch (Exception ex)
         {
