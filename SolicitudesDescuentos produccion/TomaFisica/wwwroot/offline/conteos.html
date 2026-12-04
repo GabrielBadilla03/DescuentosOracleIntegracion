@@ -5,7 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#b8202b">
 <title>Toma Física · Handheld</title>
-<link rel="stylesheet" href="conteos.css">
+<link rel="stylesheet" href="conteos.css?v=handheld-20261204-2">
+<style>
+/* Estilo mínimo de navegación incluido aquí para evitar botones nativos durante caché vieja. */
+[hidden] { display: none !important; }
+#navegacionInferior { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px;
+  width: 100%; background: #fff; padding: 8px max(8px, calc((100vw - 560px) / 2)) calc(8px + env(safe-area-inset-bottom));
+  border-top: 1px solid #dbe2eb; box-shadow: 0 -4px 12px #00000014; }
+#navegacionInferior button { appearance: none; font-family: inherit; border: 0; border-radius: 9px;
+  color: #45536a; background: #eef1f5; font-size: 14px; font-weight: 700;
+  min-height: 52px; padding: 8px 4px; cursor: pointer; }
+#navegacionInferior button.activo { color: white; background: #b8202b; }
+</style>
 </head>
 <body>
 <header class="handheld-header">
@@ -44,7 +56,7 @@
       <button type="button" class="boton secundario ancho" id="actualizarTomasIis">Actualizar lista</button>
       <button type="button" class="boton secundario ancho" id="salirIis">Cerrar sesión web</button>
     </div>
-    <button type="button" id="irLoginTomas" class="boton secundario ancho">Conectar para descargar otra toma</button>
+    <button type="button" id="irLoginTomas" class="boton principal ancho">Iniciar sesión para descargar tomas</button>
     <div class="separador-paso">Tomas guardadas en esta handheld</div>
     <div class="modo-ventanas" role="group" aria-label="Etapa de la toma">
       <button type="button" class="boton principal" data-etapa="1">Conteo 1</button>
@@ -141,7 +153,7 @@
 </nav>
 <script src="../js/toma-offline-db.js" defer></script>
 <script src="../js/toma-offline-ui.js" defer></script>
-<script src="../js/toma-local-api.js" defer></script>
-<script src="../js/toma-local-pasos.js" defer></script>
+<script src="../js/toma-local-api.js?v=handheld-20261204-2" defer></script>
+<script src="../js/toma-local-pasos.js?v=handheld-20261204-2" defer></script>
 </body>
 </html>
