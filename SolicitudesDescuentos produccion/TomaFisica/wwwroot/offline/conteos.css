@@ -111,3 +111,24 @@ body { background:#f3f4f6; padding-bottom:env(safe-area-inset-bottom); }
  .handheld-main .titulo-panel h2 {font-size:1rem}
  .navegacion-inferior {padding-left:4px;padding-right:4px}
 }
+
+/* Lectura con escáner: error visible en el campo que se debe corregir. */
+.handheld-main input.campo-invalido,
+.handheld-main select.campo-invalido {
+    border:2px solid #b8202b;
+    outline:1px solid #b8202b;
+    background:#fff8f8;
+}
+.handheld-main .mensaje-campo {
+    display:block;
+    min-height:0;
+    margin:4px 0 0;
+    font-size:.79rem;
+    line-height:1.35;
+    color:#0f703b;
+}
+.handheld-main .mensaje-campo:empty { display:none; }
+.handheld-main .mensaje-campo.error {
+    color:#b42318;
+    font-weight:700;
+}
