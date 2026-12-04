@@ -56,6 +56,7 @@ $('etapaIis').addEventListener('change',()=>listar().catch(e=>aviso(e.message,tr
 $('salirIis').addEventListener('click',async()=>{
     await api('salir',{method:'POST'});
     setConectado(false);
+    document.dispatchEvent(new CustomEvent('tomafisica:sesion-cerrada'));
     aviso('Sesión remota cerrada. Puede seguir capturando tomas ya preparadas.');
 });
 $('prepararTomaIis').addEventListener('click',async()=>{
