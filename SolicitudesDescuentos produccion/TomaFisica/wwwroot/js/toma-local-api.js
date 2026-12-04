@@ -45,6 +45,7 @@ $('formLoginIis').addEventListener('submit',async e=>{
         const datos=await leer(await api('login',{method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({usuario:$('usuarioIis').value,password:$('passwordIis').value})}));
         setConectado(true,datos.usuario);
+        document.dispatchEvent(new CustomEvent('tomafisica:sesion',{detail:{usuario:datos.usuario}}));
         aviso('Conectado a la web. Seleccione la etapa y descargue la toma.');
         await listar();
     } catch (e) {aviso(e.message,true);}
@@ -124,12 +125,13 @@ $('sincronizarIis').addEventListener('click',async()=>{
                 break;
             }
         }
-        document.dispatchEvent(new CustomEvent('tomafisica:preparada',{detail:{clave}}));
+        document.dispatchEvent(new CustomEvent('tomafisica:sync-fin',{detail:{clave,ok,conflictos,errores,inciertos}}));
+        document.dispatchEvent(new CustomEvent('tomafisica:preparada',{detail:{clave,permanecer:true}}));
         aviso('Sincronización: '+ok+' confirmados, '+conflictos+' conflictos, '+
             errores+' errores, '+inciertos+' sin confirmar.',conflictos+errores+inciertos>0);
     } catch(e) {aviso(e.message,true);}
     finally {$('sincronizarIis').disabled=false;}
 });
-api('estado').then(x=>x.json()).then(x=>{if(x.ok&&x.usuario){setConectado(true,x.usuario);return listar();}})
+api('estado').then(x=>x.json()).then(x=>{if(x.ok&&x.usuario){setConectado(true,x.usuario);document.dispatchEvent(new CustomEvent('tomafisica:sesion-recuperada',{detail:{usuario:x.usuario}}));return listar();}})
     .catch(()=>{});
 })();
