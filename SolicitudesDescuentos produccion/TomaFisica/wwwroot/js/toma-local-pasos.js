@@ -1,0 +1,77 @@
+/* Navegación por pasos para handheld. No altera validaciones ni almacenamiento. */
+(async () => {
+'use strict';
+const $ = id => document.getElementById(id);
+const DB = window.TomaOfflineDB;
+const titulos = {acceso:'1 · Iniciar sesión', tomas:'2 · Seleccionar toma', captura:'3 · Conteo', consulta:'4 · Consultar', sync:'5 · Sincronizar'};
+let actual = 'acceso';
+let sesion = false;
+let rutaPendiente = null;
+let preparada = false;
+function activar(nombre) {
+    if (!(nombre in titulos)) return;
+    if (!preparada && ['captura','consulta','sync'].includes(nombre)) {
+        nombre = sesion ? 'tomas' : 'acceso';
+    }
+    if (nombre === 'tomas' && !sesion && !preparada) nombre='acceso';
+    actual=nombre;
+    document.querySelectorAll('[data-paso]').forEach(x=>{x.hidden=x.dataset.paso!==nombre;});
+    $('tituloPaso').textContent=titulos[nombre];
+    const menu=$('navegacionInferior');
+    menu.hidden = !preparada || nombre==='acceso';
+    menu.querySelectorAll('[data-ir]').forEach(x=>{
+        const selected = x.dataset.ir === nombre;
+        x.classList.toggle('activo',selected);
+        x.setAttribute('aria-current',selected?'page':'false');
+    });
+    if (nombre==='captura') {
+        $('tabCapturar').click();
+        if (preparada) $('localiza').focus({preventScroll:true});
+    }
+    if (nombre==='consulta') $('tabConsultar').click();
+    window.scrollTo({top:0,behavior:'instant'});
+}
+async function detectarPreparaciones() {
+    const rows=await DB.listarPreparaciones();
+    preparada=rows.length>0;
+    $('continuarOffline').hidden=!preparada;
+    $('abrirTomaLocal').disabled=!preparada;
+    return preparada;
+}
+document.addEventListener('tomafisica:sesion',()=>{
+    sesion=true;
+    activar(rutaPendiente || 'tomas');
+    rutaPendiente=null;
+});
+document.addEventListener('tomafisica:sesion-recuperada',()=>{
+    sesion=true;
+    if (!preparada) activar('tomas');
+});
+document.addEventListener('tomafisica:preparada',async ev=>{
+    preparada=await detectarPreparaciones();
+    if(!ev.detail?.permanecer) activar('captura');
+});
+document.addEventListener('tomafisica:sync-fin',()=>{activar('sync');});
+$('continuarOffline').addEventListener('click',()=>activar('captura'));
+$('abrirTomaLocal').addEventListener('click',async()=>{
+    if(await detectarPreparaciones()) activar('captura');
+});
+$('cambiarToma').addEventListener('click',()=>activar('tomas'));
+$('irLoginSync').addEventListener('click',()=>{
+    rutaPendiente='sync';
+    activar('acceso');
+});
+document.querySelectorAll('[data-ir]').forEach(b=>b.addEventListener('click',()=>activar(b.dataset.ir)));
+$('tabCapturar').addEventListener('click',()=>{if(actual==='consulta')activar('captura');});
+$('tabConsultar').addEventListener('click',()=>{if(actual==='captura')activar('consulta');});
+try {
+    await DB.abrir();
+    preparada=await detectarPreparaciones();
+    const response=await fetch('/api/estado',{cache:'no-store'});
+    const info=await response.json();
+    sesion=Boolean(info.ok&&info.usuario);
+    activar(preparada?'captura':sesion?'tomas':'acceso');
+} catch {
+    activar('acceso');
+}
+})();
