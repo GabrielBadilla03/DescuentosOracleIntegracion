@@ -44,6 +44,7 @@
       <button type="button" class="boton secundario ancho" id="actualizarTomasIis">Actualizar lista</button>
       <button type="button" class="boton secundario ancho" id="salirIis">Cerrar sesión web</button>
     </div>
+    <button type="button" id="irLoginTomas" class="boton secundario ancho">Conectar para descargar otra toma</button>
     <div class="separador-paso">Tomas guardadas en esta handheld</div>
     <div class="modo-ventanas" role="group" aria-label="Etapa de la toma">
       <button type="button" class="boton principal" data-etapa="1">Conteo 1</button>
@@ -126,7 +127,9 @@
       </div>
       <p class="nota" id="instruccionLocal" hidden>También puede exportar un JSON, enviarlo desde la web IIS y aplicar el resultado aquí.</p>
     </details>
-    <div id="registros" class="registros"></div>
+    <details class="opciones-avanzadas"><summary>Ver registros locales</summary>
+      <div id="registros" class="registros"></div>
+    </details>
   </section>
   <a id="volverOnline" href="../ConteoTomaFisica/Index" hidden>Volver a web</a>
 </main>
