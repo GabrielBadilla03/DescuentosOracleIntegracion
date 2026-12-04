@@ -132,3 +132,124 @@ body { background:#f3f4f6; padding-bottom:env(safe-area-inset-bottom); }
     color:#b42318;
     font-weight:700;
 }
+
+
+/* === Captura y consulta local: estilos copiados de ConteoTomaFisica/Index === */
+
+    .toma-page { width: 100%; max-width: 1100px; margin: 0 auto 24px; padding: 0 4px; }
+    .toma-card { border: 1px solid #dee2e6; border-radius: 7px; margin-bottom: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.05); }
+    .toma-card .card-body { padding: 10px; }
+    .toma-ventanas { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; margin-bottom: 7px; }
+    .toma-ventana-btn { min-height: 38px; padding: 6px; border: 1px solid #dc3545; border-radius: 4px; background: #fff; color: #dc3545; font-size: .8rem; font-weight: 700; text-decoration: none; display: flex; align-items: center; justify-content: center; text-align: center; }
+    .toma-ventana-btn.activo, .toma-ventana-btn:hover, .toma-ventana-btn:focus { background: #dc3545; color: #fff; }
+    .campo-label { display: block; margin-bottom: 3px; color: #495057; font-size: .75rem; font-weight: 700; }
+    .toma-page .form-control, .toma-page .form-select { min-height: 39px; font-size: 16px; }
+    .info-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; margin-top: 7px; }
+    .info-item { padding: 5px 6px; border: 1px solid #dee2e6; border-radius: 4px; background: #f8f9fa; min-width: 0; }
+    .info-label { color: #6c757d; font-size: .64rem; font-weight: 700; text-transform: uppercase; }
+    .info-value { margin-top: 2px; font-size: .8rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .captura-principal { display: grid; grid-template-columns: minmax(120px,.8fr) minmax(180px,1.6fr); gap: 6px; align-items: end; }
+    .captura-secundaria { display: grid; grid-template-columns: minmax(95px,.65fr) minmax(150px,1fr) minmax(160px,1.15fr); gap: 6px; align-items: end; margin: 6px 0; }
+    .descripcion-articulo { margin-top: 5px; padding: 6px; min-height: 36px; border: 1px solid #dee2e6; border-radius: 4px; background: #f8f9fa; font-size: .85rem; }
+    .meta-articulo { margin-top: 3px; color: #6c757d; font-size: .75rem; }
+    .mensaje { min-height: 0; margin-top: 6px; font-size: .84rem; font-weight: 600; }
+    .mensaje:empty { display: none; }
+    .mensaje.ok { color: #198754; }
+    .mensaje.error { color: #dc3545; }
+    .mensaje.info { color: #055160; }
+    .instruccion { color: #6c757d; font-size: .75rem; }
+    .btn-guardar { min-height: 31px; padding: 4px 9px; font-weight: 700; font-size: .78rem; }
+    .ultimos-lista, .consulta-lista { display: flex; flex-direction: column; gap: 4px; margin-top: 5px; }
+    .ultimo-item { display: grid; grid-template-columns: minmax(85px,.8fr) minmax(125px,1.3fr) minmax(70px,.6fr); gap: 6px; padding: 8px; border: 1px solid #e5e7eb; border-radius: 4px; font-size: .95rem; line-height: 1.25; }
+    .ultimo-item .cantidad { text-align: right; font-size: 1rem; font-weight: 800; }
+    .consulta-filtros { display: grid; grid-template-columns: minmax(110px,.8fr) minmax(180px,1.6fr); gap: 5px; align-items: end; }
+    .consulta-acciones { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .consulta-item { padding: 8px; border: 1px solid #dee2e6; border-radius: 5px; background: #fff; }
+    .consulta-cabecera { display: grid; grid-template-columns: minmax(80px,.7fr) minmax(120px,1.2fr) auto; gap: 5px; align-items: center; }
+    .consulta-localiza, .consulta-articulo { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .consulta-localiza { font-size: .78rem; } .consulta-articulo { font-size: .86rem; }
+    .consulta-descripcion, .consulta-extra { margin-top: 4px; color: #6c757d; font-size: .78rem; }
+    .consulta-conteos { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; margin-top: 5px; }
+    .consulta-conteo { padding: 5px; border: 1px solid #e5e7eb; border-radius: 3px; background: #f8f9fa; text-align: center; }
+    .consulta-conteo.activo { border-color: #dc3545; background: #fff5f5; }
+    .consulta-conteo-label { color: #6c757d; font-size: .68rem; font-weight: 700; }
+    .consulta-conteo-valor { font-size: .87rem; font-weight: 700; }
+    .consulta-editar { padding: 8px; border: 1px solid #d1e7dd; border-radius: 5px; background: #f4faf7; margin-top: 8px; }
+    .consulta-editar-grid { display: grid; grid-template-columns: minmax(150px,1fr) minmax(150px,1fr); gap: 6px; }
+    .campo-invalido { border-color: #dc3545 !important; background: #fff5f5 !important; }
+    .campo-valido { border-color: #198754 !important; }
+    .d-none-forzada { display: none !important; }
+    @media(max-width:767.98px) {
+        .toma-page { padding: 0 1px; margin-bottom: 12px; }
+        .toma-card .card-body { padding: 8px 5px; }
+        .info-grid { grid-template-columns: 1fr 1fr; gap: 4px; }
+        .toma-ventana-btn { padding: 5px 2px; font-size: .72rem; }
+        .captura-principal, .consulta-filtros { gap: 4px; }
+        .captura-secundaria { grid-template-columns: minmax(75px,.6fr) minmax(120px,1fr) minmax(125px,1fr); gap: 4px; }
+    }
+    @media(max-width:430px) {
+        .captura-principal, .consulta-filtros { grid-template-columns: minmax(90px,.72fr) minmax(145px,1.28fr); }
+        .captura-secundaria { grid-template-columns: 1fr 1fr; }
+        .captura-secundaria > div:last-child { grid-column: 1 / -1; }
+        .consulta-editar-grid { grid-template-columns: 1fr; }
+    }
+
+/* Adaptaciones mínimas de la web al host sin Bootstrap en localhost. */
+.handheld-main.conteo-activo { max-width: 1110px; }
+.web-conteo { width:100%; margin:0 auto 12px; padding:0 4px; }
+.web-conteo h2 { font-size:1.22rem; font-weight:600; margin:0 0 8px; }
+.web-conteo .toma-card { background:#fff; border:1px solid #dee2e6; }
+.web-conteo .toma-card .card-body {padding:10px;}
+.web-conteo .form-control, .web-conteo .form-select {
+ display:block; width:100%; min-width:0; min-height:39px; height:auto;
+ padding:7px 10px; background:#fff; border:1px solid #ced4da; border-radius:5px;
+ font:inherit; font-size:16px; color:#212529;
+}
+.web-conteo .form-control:focus, .web-conteo .form-select:focus { outline:2px solid #f6b1b9; border-color:#dc3545; }
+.web-conteo .campo-label { color:#495057; font-size:.75rem; font-weight:700; margin-bottom:3px; }
+.web-conteo .captura-principal, .web-conteo .captura-secundaria { margin-top:4px; }
+.web-conteo .cabecera-captura { display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:7px; }
+.web-conteo .instruccion { font-size:.75rem; }
+.web-conteo .badge-guardados {padding:4px 8px;background:#198754;color:#fff;border-radius:4px;font-size:.75rem;font-weight:700;white-space:nowrap}
+.web-conteo .btn-guardar-web {min-height:31px;border:1px solid #dc3545;border-radius:4px;background:#dc3545;color:white;padding:4px 9px;font:inherit;font-weight:700;font-size:.78rem;cursor:pointer;}
+.web-conteo .btn-guardar-web:disabled {opacity:.55;}
+.web-conteo .btn-consulta-web {border:1px solid #dc3545;border-radius:4px;background:#dc3545;color:white;padding:5px 11px;font:inherit;font-size:.83rem;cursor:pointer;}
+.web-conteo .btn-limpiar-web {border:1px solid #adb5bd;border-radius:4px;background:white;color:#6c757d;padding:5px 11px;font:inherit;font-size:.83rem;cursor:pointer;}
+.web-conteo .estado-filtro {width:auto;min-width:115px;max-width:190px;min-height:32px;font-size:.8rem;}
+.web-conteo .consulta-acciones {align-items:center;}
+.web-conteo .consulta-cabecera {grid-template-columns:minmax(70px,.7fr) minmax(110px,1.2fr) auto;}
+.web-conteo .consulta-acciones-fila {display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}
+.web-conteo .consulta-acciones-fila button {cursor:pointer;min-height:29px;padding:4px 7px;background:white;border:1px solid #0d6efd;color:#0d6efd;border-radius:4px;font-weight:600;font-size:.74rem}
+.web-conteo .consulta-acciones-fila button.peligro {border-color:#dc3545;color:#dc3545}
+.web-conteo .consulta-acciones-fila button:disabled {opacity:.5;cursor:not-allowed}
+.web-conteo .consulta-cabecera > * {min-width:0;}
+.web-conteo .consulta-editar {display:block;}
+.web-conteo .consulta-editar .campo-label {font-size:.75rem;}
+.web-conteo .consulta-editar-grid {grid-template-columns:repeat(3,minmax(0,1fr));}
+.web-conteo .consulta-editor-acciones {display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.web-conteo .consulta-editor-acciones button {padding:5px 10px;border:1px solid #198754;background:#198754;color:white;border-radius:4px;font-weight:600;cursor:pointer}
+.web-conteo .consulta-editor-acciones button.cancelar {border-color:#adb5bd;background:#fff;color:#495057;}
+.web-conteo .consulta-estado {display:inline-block;font-size:.73rem;margin-top:4px;font-weight:600;color:#6c757d;}
+.web-conteo .consulta-estado.pendiente {color:#a15e00;}
+.web-conteo .consulta-estado.sincronizado {color:#198754;}
+.web-conteo .consulta-estado.conflicto,.web-conteo .consulta-estado.error {color:#dc3545;}
+.web-conteo .consulta-lista .consulta-item {margin-top:0;}
+.web-conteo .detalle-toma-local {margin-top:5px;font-size:.72rem;color:#6c757d;}
+.web-conteo .ultimos-contenedor {margin-top:8px;}
+.web-conteo .ultimos-lista .ultimo-item {background:#fff;padding:6px;}
+.web-conteo .ultimo-item .cantidad {font-weight:800;}
+.web-conteo .mensaje-campo.error {color:#dc3545;}
+@media(max-width:767.98px) {
+ .web-conteo {padding:0 1px;}
+ .web-conteo .toma-card .card-body {padding:8px 5px;}
+ .web-conteo .form-control,.web-conteo .form-select {min-height:39px;font-size:16px;}
+ .web-conteo .consulta-cabecera {grid-template-columns:minmax(70px,.7fr) minmax(105px,1.1fr) auto;}
+ .web-conteo .consulta-acciones-fila {flex-direction:column;}
+ .web-conteo .consulta-editar-grid {grid-template-columns:1fr 1fr;}
+ .web-conteo .consulta-editar-grid>div:last-child {grid-column:1/-1;}
+}
+@media(max-width:430px) {
+ .web-conteo .consulta-cabecera {grid-template-columns:minmax(58px,.6fr) minmax(85px,1.1fr) auto;gap:3px}
+ .web-conteo .consulta-acciones-fila button {font-size:.7rem;padding:3px 5px}
+ .web-conteo .cabecera-captura {align-items:flex-start}
+}
