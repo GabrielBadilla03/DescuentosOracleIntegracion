@@ -24,6 +24,8 @@ async function leer(respuesta) {
 function setConectado(ok, usuario='') {
     $('opcionesServidor').hidden = !ok;
     $('formLoginIis').hidden = ok;
+    // No repetir «Iniciar sesión» cuando las tomas del servidor ya están disponibles.
+    $('irLoginTomas').hidden = ok;
     $('estadoIis').textContent = ok ? 'Sesión: '+usuario : 'Sin iniciar sesión';
     if (ok) $('passwordIis').value='';
 }
