@@ -447,6 +447,9 @@
         $('consultaEstado').value='';
         void consultarLocal();
     });
+    document.addEventListener('tomafisica:preparada',e=>{
+        void cargarPreparaciones(e.detail?.clave || '');
+    });
     $('preparacion').addEventListener('change',e=>{void cargarPreparacion(e.target.value);});
     $('formCaptura').addEventListener('submit',e=>{void guardar(e);});
     $('codigo').addEventListener('change',previsualizar);
