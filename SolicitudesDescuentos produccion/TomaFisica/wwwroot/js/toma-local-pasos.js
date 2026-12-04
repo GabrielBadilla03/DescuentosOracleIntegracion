@@ -15,6 +15,7 @@ function activar(nombre) {
     }
     if (nombre === 'tomas' && !sesion && !preparada) nombre='acceso';
     actual=nombre;
+    if(nombre==='acceso') $('formLoginIis').hidden=false;
     document.querySelectorAll('[data-paso]').forEach(x=>{x.hidden=x.dataset.paso!==nombre;});
     $('tituloPaso').textContent=titulos[nombre];
     const menu=$('navegacionInferior');
