@@ -15,6 +15,10 @@ function activar(nombre) {
     }
     if (nombre === 'tomas' && !sesion && !preparada) nombre='acceso';
     actual=nombre;
+    // Los pasos de conteo/consulta usan el ancho y la retícula del reporte web,
+    // mientras que acceso y descarga conservan las pantallas compactas.
+    document.querySelector('.handheld-main')?.classList.toggle(
+        'conteo-activo', nombre==='captura' || nombre==='consulta');
     if (nombre==='acceso') {
         // Con sesión caducada o no iniciada siempre presentar acceso de verdad.
         $('formLoginIis').hidden = false;
@@ -68,6 +72,10 @@ $('abrirTomaLocal').addEventListener('click',async()=>{
     if(await detectarPreparaciones()) activar('captura');
 });
 $('cambiarToma').addEventListener('click',()=>activar('tomas'));
+$('btnCapturaWeb').addEventListener('click',()=>activar('captura'));
+$('btnConsultaWeb').addEventListener('click',()=>activar('consulta'));
+$('btnCapturaDesdeConsulta').addEventListener('click',()=>activar('captura'));
+$('btnTomaDesdeConsulta').addEventListener('click',()=>activar('tomas'));
 $('irLoginSync').addEventListener('click',()=>{
     rutaPendiente='sync';
     activar('acceso');
