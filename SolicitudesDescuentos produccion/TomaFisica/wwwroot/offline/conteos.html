@@ -2,94 +2,96 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#b8202b">
-<title>Conteo Toma Física - Sin conexión</title>
+<title>Toma Física · Handheld</title>
 <link rel="stylesheet" href="conteos.css">
 </head>
 <body>
-<header>
-  <div class="cabecera">
-    <img src="../imagenes/lanco.png" alt="Lanco" class="logo">
-    <div><h1>Conteo Toma Física</h1><small>Captura local para Windows · sincronización manual</small></div>
+<header class="handheld-header">
+  <div class="cabecera"><img src="../imagenes/lanco.png" alt="Lanco" class="logo">
+    <div><h1>Toma Física</h1><small id="tituloPaso">Iniciar sesión</small></div>
   </div>
-  <div class="acciones-cabecera">
-    <a class="boton secundario" id="volverOnline" href="../ConteoTomaFisica/Index">Volver a conteos en línea</a>
-    <button type="button" id="exportar" class="boton secundario">Exportar respaldo de seguridad</button>
-    <button type="button" id="importar" class="boton secundario">Importar toma / respaldo</button>
-    <button type="button" id="aplicarResultado" class="boton secundario">Aplicar resultado de sincronización</button>
-    <input id="archivoResultado" type="file" accept=".json,application/json" hidden />
-    <input id="archivoRespaldo" type="file" accept=".json,application/json" hidden />
-  </div>
+  <span id="estadoIis" class="contador">Sin sesión</span>
 </header>
-<main>
-  <p class="alerta" id="avisoGeneral" role="status">Abriendo almacenamiento local...</p>
-  <section class="panel" id="panelConexionWeb">
-    <div class="titulo-panel"><h2>Conexión al servidor TOMAFIS (IIS)</h2><span id="estadoIis" class="contador">Sin iniciar sesión</span></div>
-    <p class="nota">La app Windows no accede a Oracle. Autentíquese contra el servidor web para descargar una toma o enviar los conteos; una vez preparada, la captura funciona sin internet.</p>
+<main class="handheld-main">
+  <p class="alerta" id="avisoGeneral" role="status">Abriendo conteos locales...</p>
+
+  <!-- PASO 1: El login es la única función necesaria en esta pantalla. -->
+  <section class="panel paso" id="pasoAcceso" data-paso="acceso">
+    <h2>1. Iniciar sesión</h2>
+    <p class="nota">Conéctese al servidor TOMAFIS. Los conteos descargados se pueden usar sin internet.</p>
     <form id="formLoginIis" autocomplete="on">
       <div class="cuadricula">
-        <div><label for="usuarioIis">Usuario de Toma Física</label><input id="usuarioIis" autocomplete="username" required></div>
+        <div><label for="usuarioIis">Usuario</label><input id="usuarioIis" autocomplete="username" required></div>
         <div><label for="passwordIis">Contraseña</label><input id="passwordIis" type="password" autocomplete="current-password" required></div>
-        <div><label>&nbsp;</label><button type="submit" class="boton principal" id="entrarIis">Ingresar mediante web</button></div>
       </div>
+      <button type="submit" class="boton principal ancho" id="entrarIis">Ingresar</button>
     </form>
     <p id="mensajeConexion" class="mensaje" role="status"></p>
-    <div id="opcionesServidor" hidden>
-      <div class="fila-seleccion">
-        <div><label for="tomasIis">Tomas disponibles (servidor)</label><select id="tomasIis"></select></div>
-        <div><label for="etapaIis">Etapa a descargar</label><select id="etapaIis"><option value="1">Conteo 1</option><option value="2">Conteo 2</option><option value="3">Verificación</option></select></div>
-      </div>
-      <div class="acciones-consulta">
-        <button type="button" class="boton secundario" id="actualizarTomasIis">Actualizar tomas</button>
-        <button type="button" class="boton principal" id="prepararTomaIis">Descargar y preparar offline</button>
-        <button type="button" class="boton secundario" id="salirIis">Cerrar sesión web</button>
-      </div>
-      <p class="nota">La preparación se descarga por API y se almacena localmente solo para el conteo, sin instalar ni replicar tablas Oracle.</p>
-    </div>
+    <button type="button" id="continuarOffline" class="boton secundario ancho">Continuar con toma descargada</button>
   </section>
-  <section class="panel">
+
+  <!-- PASO 2: Sólo selección/preparación; no se muestran controles de conteo. -->
+  <section class="panel paso" id="pasoTomas" data-paso="tomas" hidden>
+    <h2>2. Seleccionar toma</h2>
+    <div id="opcionesServidor" hidden>
+      <label for="etapaIis">Etapa</label>
+      <select id="etapaIis"><option value="1">Conteo 1</option><option value="2">Conteo 2</option><option value="3">Verificación</option></select>
+      <label for="tomasIis">Toma del servidor</label>
+      <select id="tomasIis"><option value="">Seleccione...</option></select>
+      <button type="button" class="boton principal ancho" id="prepararTomaIis">Descargar y comenzar conteo</button>
+      <button type="button" class="boton secundario ancho" id="actualizarTomasIis">Actualizar lista</button>
+      <button type="button" class="boton secundario ancho" id="salirIis">Cerrar sesión web</button>
+    </div>
+    <div class="separador-paso">Tomas guardadas en esta handheld</div>
     <div class="modo-ventanas" role="group" aria-label="Etapa de la toma">
       <button type="button" class="boton principal" data-etapa="1">Conteo 1</button>
       <button type="button" class="boton secundario" data-etapa="2">Conteo 2</button>
       <button type="button" class="boton secundario" data-etapa="3">Verificación</button>
     </div>
-    <div class="fila-seleccion">
-      <div>
-        <label for="preparacion">Toma preparada en este dispositivo</label>
-        <select id="preparacion"><option value="">Cargando...</option></select>
-      </div>
-      <div class="estadoconexion"><span id="conexion" class="estado">Comprobando...</span>
-        <span id="fechaPreparacion"></span></div>
-    </div>
-    <div id="datosToma" class="detalle-toma"></div>
-    <p class="nota">Seleccione la toma y etapa importadas. Conteo 2 y Verificación requieren preparar su propio archivo desde Oracle cuando ya estén disponibles los conteos anteriores sincronizados. Toda la captura y consulta se hacen aquí.</p>
+    <label for="preparacion">Toma preparada localmente</label>
+    <select id="preparacion"><option value="">Cargando...</option></select>
+    <button type="button" id="abrirTomaLocal" class="boton principal ancho">Continuar conteo offline</button>
+    <div class="estadoconexion"><span id="conexion" class="estado">Comprobando...</span>
+      <span id="fechaPreparacion"></span></div>
+    <p class="nota">Conteo 2 y Verificación requieren descargar una preparación nueva después de sincronizar la etapa anterior.</p>
   </section>
 
-  <section class="panel" id="panelCaptura">
-    <nav class="modo-ventanas" aria-label="Opciones de conteo">
-      <button id="tabCapturar" type="button" class="boton principal" aria-selected="true">Capturar</button>
-      <button id="tabConsultar" type="button" class="boton secundario" aria-selected="false">Consultar conteos</button>
-    </nav>
-    <div id="capturarContenido">
-    <div class="titulo-panel"><h2>Conteo Toma Física (local)</h2><span id="pendientes" class="contador">0 pendientes</span></div>
-    <form id="formCaptura" autocomplete="off">
-      <div class="cuadricula">
-        <div><label for="localiza">Localización</label><input id="localiza" maxlength="15" required placeholder="Localización" autocapitalize="characters" spellcheck="false"></div>
-        <div><label for="codigo">Artículo / código de barras</label><input id="codigo" maxlength="100" required placeholder="Escanee o digite" spellcheck="false"></div>
-        <div><label for="cantidad">Cantidad</label><input id="cantidad" inputmode="decimal" placeholder="0.0000" required></div>
-        <div><label for="origen">Origen</label><select id="origen"><option value="">Seleccione</option></select></div>
-        <div><label for="batch">Batch</label><input id="batch" maxlength="30" autocapitalize="characters" spellcheck="false" placeholder="Opcional"></div>
+  <!-- PASO 3: Pantalla compacta de escáner/captura. -->
+  <section class="panel paso" id="pasoCaptura" data-paso="captura" hidden>
+    <div class="titulo-panel"><h2>3. Capturar conteo</h2><span id="pendientes" class="contador">0 pendientes</span></div>
+    <div id="datosToma" class="detalle-toma"></div>
+    <button type="button" id="cambiarToma" class="enlace-accion">Cambiar toma</button>
+    <div id="panelCaptura">
+      <nav class="nav-compat" hidden>
+        <button id="tabCapturar" type="button" class="boton principal" aria-selected="true">Capturar</button>
+        <button id="tabConsultar" type="button" class="boton secundario" aria-selected="false">Consultar</button>
+      </nav>
+      <div id="capturarContenido">
+        <form id="formCaptura" autocomplete="off">
+          <div class="cuadricula">
+            <div><label for="localiza">Localización</label><input id="localiza" maxlength="15" required placeholder="Escanear ubicación" autocapitalize="characters" spellcheck="false"></div>
+            <div><label for="codigo">Artículo / código de barras</label><input id="codigo" maxlength="100" required placeholder="Escanear artículo" spellcheck="false"></div>
+            <div><label for="cantidad">Cantidad</label><input id="cantidad" inputmode="decimal" placeholder="0.0000" required></div>
+            <div><label for="origen">Origen</label><select id="origen"><option value="">Seleccione</option></select></div>
+            <div><label for="batch">Batch</label><input id="batch" maxlength="30" autocapitalize="characters" spellcheck="false" placeholder="Opcional"></div>
+          </div>
+          <p id="descripcionArticulo" class="descripcion">Escanee o digite un artículo.</p>
+          <p id="mensajeCaptura" class="mensaje" role="status"></p>
+          <button type="submit" class="boton principal ancho" id="guardar">Guardar conteo</button>
+        </form>
       </div>
-      <p id="descripcionArticulo" class="descripcion">Seleccione una preparación y digite un artículo.</p>
-      <p id="mensajeCaptura" class="mensaje" role="status"></p>
-      <button type="submit" class="boton principal" id="guardar">Guardar en este dispositivo</button>
-    </form>
     </div>
-    <div id="consultarContenido" hidden>
+  </section>
+
+  <!-- PASO 4: Consulta separada de la captura. -->
+  <section class="panel paso" id="pasoConsulta" data-paso="consulta" hidden>
+    <h2>4. Consultar conteos</h2>
+    <div id="consultarContenido">
       <div class="cuadricula consulta-grid">
-        <div><label for="consultaLocaliza">Localización (opcional)</label><input id="consultaLocaliza" placeholder="Todas"></div>
-        <div><label for="consultaCodigo">Artículo / código de barras (opcional)</label><input id="consultaCodigo" placeholder="Todos"></div>
+        <div><label for="consultaLocaliza">Localización</label><input id="consultaLocaliza" placeholder="Todas"></div>
+        <div><label for="consultaCodigo">Artículo / código de barras</label><input id="consultaCodigo" placeholder="Todos"></div>
         <div><label for="consultaEstado">Estado</label>
           <select id="consultaEstado"><option value="">Todos</option><option value="pendiente">Pendientes</option><option value="incierto">Inciertos</option><option value="error">Errores</option><option value="conflicto">Conflictos</option><option value="sincronizado">Sincronizados</option></select>
         </div>
@@ -103,18 +105,40 @@
     </div>
   </section>
 
-  <section class="panel">
-    <div class="titulo-panel"><h2>Guardar y sincronizar registros</h2>
-      <button type="button" id="sincronizar" class="boton principal" hidden>Sincronizar manualmente</button><button type="button" id="sincronizarIis" class="boton principal">Sincronizar con IIS</button><button type="button" id="exportarSync" class="boton principal">Exportar para sincronizar en la web</button></div>
-    <p class="nota" id="instruccionLocal" hidden>En esta aplicación local: exporte un respaldo, súbalo desde el sistema principal con «Sincronizar archivo local» y luego importe aquí el resultado descargado.</p>
+  <!-- PASO 5: Envío y opciones avanzadas se ven sólo al terminar. -->
+  <section class="panel paso" id="pasoSync" data-paso="sync" hidden>
+    <h2>5. Sincronizar conteos</h2>
     <div id="resumen" class="resumen"></div>
-    <p class="nota">Los registros pendientes y con conflicto permanecen guardados. No se sobrescribe ningún conteo existente en Oracle. Si se pierde la respuesta, reenvíe con el mismo identificador. Exporte una copia de seguridad antes de cerrar el equipo.</p>
-    <div id="registros" class="registros"></div>
+    <p class="nota">Necesita internet para enviar. La web IIS valida cada registro y no sobrescribe conteos existentes.</p>
+    <button type="button" id="sincronizarIis" class="boton principal ancho">Sincronizar con IIS</button>
+    <button type="button" id="irLoginSync" class="boton secundario ancho">Iniciar sesión / reconectar</button>
     <p id="mensajeSync" class="mensaje" role="status"></p>
+    <details class="opciones-avanzadas">
+      <summary>Respaldo y transferencia por archivos</summary>
+      <div class="acciones-cabecera">
+        <button type="button" id="exportar" class="boton secundario ancho">Exportar respaldo de seguridad</button>
+        <button type="button" id="importar" class="boton secundario ancho">Importar toma / respaldo</button>
+        <button type="button" id="exportarSync" class="boton secundario ancho">Exportar para sincronizar en la web</button>
+        <button type="button" id="aplicarResultado" class="boton secundario ancho">Aplicar resultado del servidor</button>
+        <button type="button" id="sincronizar" class="boton principal" hidden>Sincronizar manualmente</button>
+        <input id="archivoResultado" type="file" accept=".json,application/json" hidden>
+        <input id="archivoRespaldo" type="file" accept=".json,application/json" hidden>
+      </div>
+      <p class="nota" id="instruccionLocal" hidden>También puede exportar un JSON, enviarlo desde la web IIS y aplicar el resultado aquí.</p>
+    </details>
+    <div id="registros" class="registros"></div>
   </section>
+  <a id="volverOnline" href="../ConteoTomaFisica/Index" hidden>Volver a web</a>
 </main>
+<nav class="navegacion-inferior" id="navegacionInferior" hidden aria-label="Navegación">
+  <button type="button" data-ir="tomas">Tomas</button>
+  <button type="button" data-ir="captura">Contar</button>
+  <button type="button" data-ir="consulta">Consulta</button>
+  <button type="button" data-ir="sync">Enviar</button>
+</nav>
 <script src="../js/toma-offline-db.js" defer></script>
 <script src="../js/toma-offline-ui.js" defer></script>
 <script src="../js/toma-local-api.js" defer></script>
+<script src="../js/toma-local-pasos.js" defer></script>
 </body>
 </html>
