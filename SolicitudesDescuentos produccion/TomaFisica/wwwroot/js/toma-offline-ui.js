@@ -88,13 +88,23 @@
             }
             $('fechaPreparacion').textContent = 'Preparado: ' +
                 new Date(snapshot.preparadoEn).toLocaleString('es-CR');
-            $('datosToma').textContent = 'Consecutivo '+snapshot.secuencia+
-                ' · Conteo '+snapshot.modo+' · Bodega '+snapshot.bodega+
-                ' · Usuario '+snapshot.usuario+
+            $('infoSecuenciaLocal').textContent = String(snapshot.secuencia);
+            $('infoBodegaLocal').textContent = snapshot.bodega +
+                (snapshot.descripcionBodega ? ' - '+snapshot.descripcionBodega : '');
+            $('infoTipoLocal').textContent = 'Conteo ' + snapshot.modo;
+            $('infoEstadoLocal').textContent = 'Offline';
+            $('datosToma').textContent = 'Usuario: '+snapshot.usuario+
                 ' · '+snapshot.articulos.length+' artículos · '+
                 snapshot.localizaciones.length+' localizaciones';
+            $('labelOrigenLocal').textContent = String(snapshot.modo)==='1' ?
+                'Origen (obligatorio)' : 'Origen (opcional)';
+            $('instruccionCapturaLocal').textContent = String(snapshot.modo)==='1' ?
+                'Localización → artículo → cantidad. Origen obligatorio en Conteo 1.' :
+                'Localización → artículo → cantidad. Verifique origen y batch.';
             $('guardar').disabled = false;
             $('formCaptura').reset();
+            $('metaArticuloLocal').textContent='';
+            $('labelBatchLocal').textContent='Batch (opcional)';
             limpiarValidacionCampos();
             $('descripcionArticulo').textContent = 'Escanee o digite un artículo.';
             mensaje('mensajeCaptura','');
@@ -339,6 +349,24 @@
         $('pendientes').textContent = pendientes+' pendientes';
         $('resumen').textContent = pendientes+' pendientes · '+contar('sincronizado')+
             ' sincronizados · '+contar('conflicto')+' conflictos';
+        // Igual que en la web: últimas capturas en tarjetas compactas bajo Guardar.
+        const ultimos=$('ultimosLista');
+        ultimos.replaceChildren();
+        const recientes=[...filas].reverse().slice(0,5);
+        $('ultimosContenedor').hidden = recientes.length === 0;
+        for (const x of recientes) {
+            const card=document.createElement('div');
+            card.className='ultimo-item';
+            const loc=document.createElement('span');
+            loc.textContent=x.localiza;
+            const art=document.createElement('span');
+            art.textContent=x.codigoArticulo;
+            const cantidad=document.createElement('span');
+            cantidad.className='cantidad';
+            cantidad.textContent=x.cantidad;
+            card.append(loc,art,cantidad);
+            ultimos.append(card);
+        }
         $('registros').innerHTML = '';
         if (!filas.length) {
             const p = document.createElement('p'); p.className='nota';
@@ -479,8 +507,11 @@
                 marcarCampo(pasosCaptura[i]);
                 if (i === 1) {
                     $('descripcionArticulo').textContent = dato.articulo.codigo + ' — ' +
-                        (dato.articulo.descripcion || '') +
-                        (dato.articulo.requiereBatch ? ' · Batch obligatorio' : '');
+                        (dato.articulo.descripcion || '');
+                    $('metaArticuloLocal').textContent = dato.articulo.requiereBatch ?
+                        'Batch obligatorio para este artículo' : 'Batch opcional';
+                    $('labelBatchLocal').textContent = dato.articulo.requiereBatch ?
+                        'Batch (obligatorio)' : 'Batch (opcional)';
                     if (dato.cantidadCodigo && !$('cantidad').value.trim())
                         $('cantidad').value = dato.cantidadCodigo;
                 }
@@ -522,7 +553,9 @@
             await refrescarFilas();
             mensaje('mensajeCaptura','Guardado LOCALMENTE: '+row.codigoArticulo+' = '+row.cantidad,'ok');
             $('codigo').value=''; $('cantidad').value=''; $('batch').value='';
-            $('origen').value=''; $('descripcionArticulo').textContent = 'Escanee o digite un artículo.';
+            $('origen').value=''; $('descripcionArticulo').textContent = 'Escanee un artículo o código de barras.';
+            $('metaArticuloLocal').textContent='';
+            $('labelBatchLocal').textContent='Batch (opcional)';
             limpiarValidacionCampos();
             $('codigo').focus();
         } catch(e) { mensaje('mensajeCaptura',e.message,'error'); }
