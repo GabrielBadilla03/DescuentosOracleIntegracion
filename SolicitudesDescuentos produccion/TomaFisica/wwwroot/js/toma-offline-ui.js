@@ -95,6 +95,7 @@
                 snapshot.localizaciones.length+' localizaciones';
             $('guardar').disabled = false;
             $('formCaptura').reset();
+            limpiarValidacionCampos();
             $('descripcionArticulo').textContent = 'Escanee o digite un artículo.';
             mensaje('mensajeCaptura','');
             await refrescarFilas();
@@ -249,65 +250,143 @@
         if (!articulo) throw new Error('El artículo o código de barras no estaba en el catálogo descargado.');
         return {articulo, cantidadCodigo};
     }
-    function validarCaptura() {
-        if (!snapshot) throw new Error('Prepare una toma con conexión antes de contar.');
+    // Validación progresiva para lectores de códigos de barras y handheld.
+    // Enter, Tab, clic y Guardar deben respetar localización -> artículo ->
+    // cantidad -> origen -> batch; los catálogos ya están descargados y nunca
+    // se consulta Oracle durante la captura.
+    const pasosCaptura = ['localiza','codigo','cantidad','origen','batch'];
+    function marcarCampo(id, texto = '', fallo = false) {
+        const campo = $(id);
+        campo.classList.toggle('campo-invalido', fallo);
+        campo.setAttribute('aria-invalid', String(fallo));
+        let aviso = document.getElementById('validacion-' + id);
+        if (!aviso) {
+            aviso = document.createElement('small');
+            aviso.id = 'validacion-' + id;
+            aviso.className = 'mensaje-campo';
+            aviso.setAttribute('role', 'status');
+            campo.insertAdjacentElement('afterend', aviso);
+        }
+        aviso.className = 'mensaje-campo' + (fallo ? ' error' : '');
+        aviso.textContent = texto;
+    }
+    function limpiarValidacionCampos() {
+        for (const id of pasosCaptura) marcarCampo(id);
+    }
+    function enfocarCampo(id) {
+        const campo = $(id);
+        campo.focus({ preventScroll: true });
+        campo.scrollIntoView({ block:'center', behavior:'auto' });
+    }
+    function validarLocalizacion() {
+        if (!snapshot) throw new Error('Primero seleccione una toma preparada.');
         const localiza = upper($('localiza').value);
-        if (!localizaciones.has(localiza)) throw new Error('La localización no está registrada en esta toma y bodega.');
-        const {articulo,cantidadCodigo} = resolverArticulo($('codigo').value);
+        if (!localiza) throw new Error('Debe escanear o digitar una localización.');
+        if (!localizaciones.has(localiza))
+            throw new Error('La localización ' + localiza + ' no existe en la bodega de esta toma.');
+        $('localiza').value = localiza;
+        return localiza;
+    }
+    function validarArticulo() {
+        const localiza = upper($('localiza').value);
+        if (!$('codigo').value.trim()) throw new Error('Debe escanear o digitar un artículo.');
+        const {articulo, cantidadCodigo} = resolverArticulo($('codigo').value);
         const articuloKey = upper(articulo.codigo);
-        const referencia = previos.get(filaKey(localiza,articuloKey));
+        const referencia = previos.get(filaKey(localiza, articuloKey));
         const modo = String(snapshot.modo);
-        if (modo === '2' && (referencia?.conteo1 === null || referencia?.conteo1 === undefined))
-            throw new Error('No existe Conteo 1 en Oracle al momento de preparar esta toma.');
-        if (modo === '3' && (referencia?.conteo2 === null || referencia?.conteo2 === undefined))
-            throw new Error('No existe Conteo 2 en Oracle al momento de preparar esta toma.');
+        if (modo === '2' && referencia?.conteo1 == null)
+            throw new Error('Este artículo y localización no tienen Conteo 1 confirmado en Oracle.');
+        if (modo === '3' && referencia?.conteo2 == null)
+            throw new Error('Este artículo y localización no tienen Conteo 2 confirmado en Oracle.');
         const actual = modo === '1' ? referencia?.conteo1 : modo === '2' ? referencia?.conteo2 : referencia?.conteo3;
-        if (actual !== null && actual !== undefined)
-            throw new Error('Este artículo ya tenía conteo de esta etapa en Oracle al preparar la toma. No se sobrescribe.');
+        if (actual != null)
+            throw new Error('Este artículo ya tiene un conteo de esta etapa en Oracle. No se sobrescribe.');
+        return { articulo, articuloKey, referencia, modo, cantidadCodigo };
+    }
+    function validarCantidad() {
+        const { cantidadCodigo } = validarArticulo();
         const cantidad = $('cantidad').value.trim() || cantidadCodigo.trim();
         if (!/^[0-9]{1,10}(?:[.,][0-9]{1,4})?$/.test(cantidad) ||
             Number(cantidad.replace(',','.')) >= 10000000000)
-            throw new Error('La cantidad debe ser positiva o cero, con máximo 4 decimales.');
+            throw new Error('Ingrese una cantidad válida (0 o más, máximo 4 decimales).');
+        $('cantidad').value = cantidad.replace(',','.');
+        return $('cantidad').value;
+    }
+    function validarOrigen() {
+        const { referencia, modo } = validarArticulo();
         const origen = $('origen').value.trim() ||
             (modo !== '1' && referencia?.origen != null ? String(referencia.origen) : '');
-        if (modo === '1' && !origen) throw new Error('El origen es obligatorio para Conteo 1.');
-        if (origen && !origenes.has(origen)) throw new Error('Origen no válido en el catálogo descargado.');
+        if (modo === '1' && !origen)
+            throw new Error('Seleccione un origen antes de continuar.');
+        if (origen && !origenes.has(origen))
+            throw new Error('El origen no está en el catálogo de esta toma.');
+        return origen;
+    }
+    function validarBatch() {
+        const { articulo, articuloKey, referencia, modo } = validarArticulo();
         const batch = upper($('batch').value) ||
             (modo !== '1' ? upper(referencia?.batch) : '');
         if (articulo.requiereBatch && !batch)
-            throw new Error('Este PRODUCTO TERMINADO requiere batch.');
-        if (batch.length>30) throw new Error('El batch no puede superar 30 caracteres.');
-        if (articulo.requiereBatch && !batches.has(batch+'|'+articuloKey))
-            throw new Error('Este batch no está registrado para el artículo en PRDBATCH descargado.');
+            throw new Error('Este artículo requiere batch. Escanee o digite uno.');
+        if (batch.length > 30)
+            throw new Error('El batch no puede superar 30 caracteres.');
+        if (articulo.requiereBatch && !batches.has(batch + '|' + articuloKey))
+            throw new Error('El batch ' + batch + ' no existe para este artículo en PRDBATCH.');
+        return batch;
+    }
+    function validarHasta(indice, enfocarError = true) {
+        const validadores = [validarLocalizacion, validarArticulo, validarCantidad, validarOrigen, validarBatch];
+        for (let i = 0; i <= indice; i++) {
+            try {
+                const dato = validadores[i]();
+                marcarCampo(pasosCaptura[i]);
+                if (i === 1) {
+                    $('descripcionArticulo').textContent = dato.articulo.codigo + ' — ' +
+                        (dato.articulo.descripcion || '') +
+                        (dato.articulo.requiereBatch ? ' · Batch obligatorio' : '');
+                    if (dato.cantidadCodigo && !$('cantidad').value.trim())
+                        $('cantidad').value = dato.cantidadCodigo;
+                }
+            } catch (error) {
+                marcarCampo(pasosCaptura[i], error.message, true);
+                mensaje('mensajeCaptura', error.message, 'error');
+                if (enfocarError) enfocarCampo(pasosCaptura[i]);
+                return false;
+            }
+        }
+        mensaje('mensajeCaptura', '');
+        return true;
+    }
+    function validarCaptura() {
+        if (!validarHasta(4)) return null;
+        const { articuloKey, referencia, modo } = validarArticulo();
         return {
-            secuencia:snapshot.secuencia,
-            modo, localiza, codigoArticulo:articuloKey,
-            cantidad:cantidad.replace(',','.'), origen, batch
+            secuencia:snapshot.secuencia, modo,
+            localiza:upper($('localiza').value), codigoArticulo:articuloKey,
+            cantidad:$('cantidad').value.trim(), origen:validarOrigen(),
+            batch:validarBatch()
         };
     }
     function previsualizar() {
-        try {
-            if (!$('codigo').value.trim()) return;
-            const {articulo,cantidadCodigo} = resolverArticulo($('codigo').value);
-            $('descripcionArticulo').textContent = articulo.codigo+' — '+(articulo.descripcion||'')+
-                (articulo.requiereBatch?' · Batch obligatorio':'');
-            if (cantidadCodigo && !$('cantidad').value.trim()) $('cantidad').value = cantidadCodigo;
-            mensaje('mensajeCaptura','');
-        } catch(e) {
-            $('descripcionArticulo').textContent = 'Código pendiente de validar';
-            mensaje('mensajeCaptura',e.message,'error');
+        if (!$('codigo').value.trim()) {
+            $('descripcionArticulo').textContent='Escanee o digite un artículo.';
+            marcarCampo('codigo');
+            return false;
         }
+        return validarHasta(1, false);
     }
     async function guardar(e) {
         e.preventDefault();
         if (preparando || sincronizando) return;
         try {
             const r = validarCaptura();
+            if (!r) return;
             const row = await DB.guardarConteo(snapshot.clave,r);
             await refrescarFilas();
             mensaje('mensajeCaptura','Guardado LOCALMENTE: '+row.codigoArticulo+' = '+row.cantidad,'ok');
             $('codigo').value=''; $('cantidad').value=''; $('batch').value='';
             $('origen').value=''; $('descripcionArticulo').textContent = 'Escanee o digite un artículo.';
+            limpiarValidacionCampos();
             $('codigo').focus();
         } catch(e) { mensaje('mensajeCaptura',e.message,'error'); }
     }
@@ -452,18 +531,42 @@
     });
     $('preparacion').addEventListener('change',e=>{void cargarPreparacion(e.target.value);});
     $('formCaptura').addEventListener('submit',e=>{void guardar(e);});
-    $('codigo').addEventListener('change',previsualizar);
-    $('localiza').addEventListener('blur',()=>{
-        const value=upper($('localiza').value);
-        if (!value) return;
-        if (localizaciones.has(value)) mensaje('mensajeCaptura','Localización '+value+' válida.','ok');
-        else mensaje('mensajeCaptura','La localización '+value+' no existe en la bodega preparada.','error');
+    // Enter del escáner: jamás saltar al campo siguiente si el actual o
+    // cualquier campo anterior es inválido. Tab y clic también deben respetarlo.
+    for (let i = 0; i < pasosCaptura.length; i++) {
+        const id = pasosCaptura[i];
+        $(id).addEventListener('keydown', event => {
+            if (event.key !== 'Enter' && (event.key !== 'Tab' || event.shiftKey)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (!validarHasta(i)) return;
+            if (i === pasosCaptura.length - 1) {
+                $('formCaptura').requestSubmit();
+            } else {
+                enfocarCampo(pasosCaptura[i+1]);
+            }
+        });
+        $(id).addEventListener('input', () => {
+            marcarCampo(id);
+            mensaje('mensajeCaptura', '');
+        });
+        $(id).addEventListener('change', () => {
+            // Mostrar error inmediato al cambiar a un valor incorrecto.
+            if ($(id).value.trim()) validarHasta(i, false);
+        });
+    }
+    // Un toque sobre un campo posterior tampoco omite la validación.
+    $('formCaptura').addEventListener('focusin', event => {
+        const i = pasosCaptura.indexOf(event.target?.id);
+        if (i > 0 && !validarHasta(i-1)) return;
     });
-    $('codigo').addEventListener('keydown',e=>{
-        if(e.key==='Enter'){e.preventDefault();previsualizar();$('cantidad').focus();}
+    $('localiza').addEventListener('input', event => {
+        event.target.value = upper(event.target.value);
+        marcarCampo('codigo');
     });
-    $('localiza').addEventListener('input',e=>{e.target.value=upper(e.target.value);});
-    $('batch').addEventListener('input',e=>{e.target.value=upper(e.target.value);});
+    $('batch').addEventListener('input', event => {
+        event.target.value = upper(event.target.value);
+    });
     if (esLocal) {
         $('sincronizar').hidden = true;
         $('instruccionLocal').hidden = false;
