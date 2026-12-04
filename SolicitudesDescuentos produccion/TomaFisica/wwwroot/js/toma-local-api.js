@@ -1,0 +1,135 @@
+/* Canal de comunicación Windows -> localhost -> IIS TOMAFIS -> Oracle.
+ * Sin consultas SQL locales; IndexedDB guarda solo preparaciones de captura y conteos. */
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const DB = window.TomaOfflineDB;
+const api = (path, options = {}) => fetch('/api/' + path, {
+    cache:'no-store',
+    ...options,
+    headers:{'Accept':'application/json',...(options.method==='POST'?{'X-Toma-Local':'1'}:{}),...(options.headers||{})}
+});
+const norm = value => String(value ?? '').trim().toUpperCase();
+function aviso(texto, error = false) {
+    $('mensajeConexion').textContent = texto;
+    $('mensajeConexion').className = 'mensaje '+(error?'error':'ok');
+}
+async function leer(respuesta) {
+    const json = await respuesta.json().catch(()=>null);
+    if (!respuesta.ok || !json?.ok)
+        throw new Error(json?.mensaje || json?.detail ||
+            (respuesta.status===401?'Inicie sesión con el servidor TOMAFIS.':'Error HTTP '+respuesta.status));
+    return json;
+}
+function setConectado(ok, usuario='') {
+    $('opcionesServidor').hidden = !ok;
+    $('formLoginIis').hidden = ok;
+    $('estadoIis').textContent = ok ? 'Sesión: '+usuario : 'Sin iniciar sesión';
+    if (ok) $('passwordIis').value='';
+}
+async function listar() {
+    const modo=$('etapaIis').value;
+    $('tomasIis').replaceChildren(new Option('Consultando IIS...', ''));
+    const datos=await leer(await api('tomas?modo='+encodeURIComponent(modo)));
+    $('tomasIis').replaceChildren();
+    for(const t of (datos.tomas||[]))
+        $('tomasIis').add(new Option('Toma '+t.secuencia+' · '+t.codBodega+' · '+(t.desBodega||''),String(t.secuencia)));
+    if (!(datos.tomas||[]).length)
+        $('tomasIis').add(new Option('No hay tomas disponibles para esta etapa',''));
+}
+$('formLoginIis').addEventListener('submit',async e=>{
+    e.preventDefault();
+    $('entrarIis').disabled=true;
+    aviso('Validando usuario en IIS TOMAFIS...');
+    try {
+        const datos=await leer(await api('login',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({usuario:$('usuarioIis').value,password:$('passwordIis').value})}));
+        setConectado(true,datos.usuario);
+        aviso('Conectado a la web. Seleccione la etapa y descargue la toma.');
+        await listar();
+    } catch (e) {aviso(e.message,true);}
+    finally {$('entrarIis').disabled=false;}
+});
+$('actualizarTomasIis').addEventListener('click',()=>listar().catch(e=>aviso(e.message,true)));
+$('etapaIis').addEventListener('change',()=>listar().catch(e=>aviso(e.message,true)));
+$('salirIis').addEventListener('click',async()=>{
+    await api('salir',{method:'POST'});
+    setConectado(false);
+    aviso('Sesión remota cerrada. Puede seguir capturando tomas ya preparadas.');
+});
+$('prepararTomaIis').addEventListener('click',async()=>{
+    const secuencia=Number($('tomasIis').value);
+    const modo=$('etapaIis').value;
+    if (!Number.isSafeInteger(secuencia)||secuencia<=0) {aviso('Seleccione una toma válida.',true);return;}
+    $('prepararTomaIis').disabled=true;
+    aviso('Descargando datos de captura desde IIS...');
+    try {
+        const datos=await leer(await api('preparar?secuencia='+secuencia+'&modo='+modo));
+        const estado=await leer(await api('estado'));
+        if (norm(estado.usuario)!==norm(datos.usuario))
+            throw new Error('La preparación no corresponde al usuario autenticado.');
+        const clave=await DB.guardarPreparacion(datos);
+        document.dispatchEvent(new CustomEvent('tomafisica:preparada',{detail:{clave}}));
+        aviso('Toma '+secuencia+', etapa '+modo+', preparada localmente. Puede desconectar internet y contar.');
+    } catch(e) {aviso(e.message,true);}
+    finally {$('prepararTomaIis').disabled=false;}
+});
+$('sincronizarIis').addEventListener('click',async()=>{
+    const clave=$('preparacion').value;
+    if (!clave) {aviso('Seleccione una toma preparada.',true);return;}
+    const preparada=await DB.obtenerPreparacion(clave);
+    if(!preparada) {aviso('No se encontró la preparación.',true);return;}
+    const sesion=await api('estado').then(x=>x.json());
+    if(!sesion.ok||norm(sesion.usuario)!==norm(preparada.usuario)) {
+        aviso('Inicie sesión en IIS con el mismo usuario que preparó esta toma.',true);return;
+    }
+    const pendientes=(await DB.listarConteos(clave))
+        .filter(x=>['pendiente','incierto','error'].includes(x.estado));
+    if(!pendientes.length){aviso('No hay conteos pendientes de sincronizar.');return;}
+    if(!confirm('¿Enviar '+pendientes.length+' conteos al servidor? Los existentes no serán sobrescritos.'))return;
+    $('sincronizarIis').disabled=true;
+    let ok=0, conflictos=0, errores=0, inciertos=0;
+    try {
+        // No existe conexión directa con la base. El POST llega al servidor IIS,
+        // que ejecuta las validaciones y la transacción Oracle.
+        for(const op of pendientes){
+            aviso('Sincronizando '+(ok+conflictos+errores+inciertos+1)+' de '+pendientes.length+'...');
+            let respuesta, datos;
+            try {
+                respuesta=await api('sincronizar',{method:'POST',
+                    headers:{'Content-Type':'application/json'},
+                    body:JSON.stringify({
+                        idOperacion:op.idOperacion,secuencia:op.secuencia,modo:op.modo,
+                        localiza:op.localiza,codigoArticulo:op.codigoArticulo,
+                        cantidad:op.cantidad,origen:op.origen,batch:op.batch
+                    })});
+                datos=await respuesta.json().catch(()=>null);
+            } catch(e) {
+                await DB.actualizarEstado(op.idOperacion,'incierto','Sin confirmación desde IIS; reenviar con el mismo identificador.');
+                inciertos++;
+                break;
+            }
+            if(respuesta.ok && datos?.ok===true) {
+                await DB.actualizarEstado(op.idOperacion,'sincronizado',datos.mensaje||'Confirmado en Oracle.');
+                ok++;
+            } else if(respuesta.status===409 || respuesta.status===404) {
+                await DB.actualizarEstado(op.idOperacion,'conflicto',datos?.mensaje||'Conflicto: no se sobrescribe.');
+                conflictos++;
+            } else if(respuesta.status===400) {
+                await DB.actualizarEstado(op.idOperacion,'error',datos?.mensaje||'Validación rechazada.');
+                errores++;
+            } else {
+                await DB.actualizarEstado(op.idOperacion,'incierto',datos?.mensaje||'No se confirmó respuesta; reintentar con el mismo ID.');
+                inciertos++;
+                break;
+            }
+        }
+        document.dispatchEvent(new CustomEvent('tomafisica:preparada',{detail:{clave}}));
+        aviso('Sincronización: '+ok+' confirmados, '+conflictos+' conflictos, '+
+            errores+' errores, '+inciertos+' sin confirmar.',conflictos+errores+inciertos>0);
+    } catch(e) {aviso(e.message,true);}
+    finally {$('sincronizarIis').disabled=false;}
+});
+api('estado').then(x=>x.json()).then(x=>{if(x.ok&&x.usuario){setConectado(true,x.usuario);return listar();}})
+    .catch(()=>{});
+})();
