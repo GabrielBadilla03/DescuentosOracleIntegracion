@@ -150,8 +150,9 @@
             throw new Error('Solo es posible editar conteos locales pendientes o con error.');
         const localiza = upper(fila.localiza);
         const articuloKey = upper(fila.codigoArticulo);
-        if (!localizaciones.has(localiza) || !articulos.has(articuloKey))
-            throw new Error('La localización o el artículo no existen en la preparación descargada.');
+        validarFormatoLocalizacion(localiza);
+        if (!articulos.has(articuloKey))
+            throw new Error('El artículo no existe en la preparación descargada.');
         const referencia = previos.get(filaKey(localiza,articuloKey));
         const modo = String(snapshot.modo);
         if (modo === '2' && referencia?.conteo1 == null)
@@ -443,12 +444,15 @@
         campo.focus({ preventScroll: true });
         campo.scrollIntoView({ block:'center', behavior:'auto' });
     }
+    function validarFormatoLocalizacion(localiza) {
+        if (!localiza) throw new Error('Debe escanear o digitar una localización.');
+        if (localiza.length > 15) throw new Error('La localización no puede superar 15 caracteres.');
+        if (localiza === '001') throw new Error('La localización 001 está reservada.');
+    }
     function validarLocalizacion() {
         if (!snapshot) throw new Error('Primero seleccione una toma preparada.');
         const localiza = upper($('localiza').value);
-        if (!localiza) throw new Error('Debe escanear o digitar una localización.');
-        if (!localizaciones.has(localiza))
-            throw new Error('La localización ' + localiza + ' no existe en la bodega de esta toma.');
+        validarFormatoLocalizacion(localiza);
         $('localiza').value = localiza;
         return localiza;
     }

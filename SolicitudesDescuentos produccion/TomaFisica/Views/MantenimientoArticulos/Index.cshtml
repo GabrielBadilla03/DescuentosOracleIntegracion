@@ -44,10 +44,10 @@
                 <table class="table table-sm align-middle">
                     <thead><tr>
                         <th>Código</th><th>Descripción</th><th>Medida</th><th>Tipo inventario</th>
-                        <th>Batch</th><th class="text-end">Acción</th>
+                        <th>Batch</th><th>Expiración</th><th class="text-end">Acción</th>
                     </tr></thead>
                     <tbody id="articulosTabla">
-                        <tr><td colspan="6" class="text-muted">Cargando artículos...</td></tr>
+                        <tr><td colspan="7" class="text-muted">Cargando artículos...</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -112,6 +112,39 @@
                         </select>
                     </div>
                 </div>
+                <hr />
+                <h4 class="h6">Configuración de expiración</h4>
+                <div class="art-edicion">
+                    <div class="ancho-total">
+                        <label for="artExpira">¿Controla expiración?</label>
+                        <select id="artExpira" name="ControlaExpiracion" class="form-select" required>
+                            <option value="N">No</option><option value="S">Sí</option>
+                        </select>
+                    </div>
+                </div>
+                <fieldset id="camposExpiracion" class="art-edicion mt-2" disabled>
+                    <div>
+                        <label for="artLoteFusion">Lote Fusion</label>
+                        <select id="artLoteFusion" name="LoteFusion" class="form-select" required>
+                            <option value="N">No</option><option value="S">Sí</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="artLoteWms">Lote WMS</label>
+                        <select id="artLoteWms" name="LoteWms" class="form-select" required>
+                            <option value="N">No</option><option value="S">Sí</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="artDiasExpira">Días expiración WMS</label>
+                        <input id="artDiasExpira" name="DiasExpiraWms" class="form-control" type="number" min="0" max="32767" step="1" />
+                    </div>
+                    <div>
+                        <label for="artDiasVida">Días vida WMS</label>
+                        <input id="artDiasVida" name="DiasVidaWms" class="form-control" type="number" min="0" max="32767" step="1" />
+                    </div>
+                </fieldset>
+                <p class="small text-muted mt-2">Compañía 001. El tipo de artículo se toma del tipo de inventario. Si no existe configuración, se crea únicamente al activar el control.</p>
                 <div id="mensajeEdicion" class="art-mensaje mt-3" role="status"></div>
                 <div class="d-flex flex-wrap gap-2 mt-2">
                     <button id="btnGuardarArticulo" class="btn btn-danger" type="submit">Guardar cambios</button>
@@ -133,7 +166,20 @@
     const tabla = $('articulosTabla');
     const form = $('formArticulo');
     let pagina = 1, filtroActual = '', hayMas = false, catalogos = null, cargando = false;
-    let codigoSeleccionado = '';
+    let codigoSeleccionado = '', tieneExpiracion = false;
+    function actualizarExpiracion() {
+        $('camposExpiracion').disabled = !tieneExpiracion && $('artExpira').value !== 'S';
+    }
+    function cargarExpiracion(a = {}) {
+        tieneExpiracion = a.tieneExpiracion === true;
+        $('artExpira').value = a.controlaExpiracion === 'S' ? 'S' : 'N';
+        $('artLoteFusion').value = a.loteFusion === 'S' ? 'S' : 'N';
+        $('artLoteWms').value = a.loteWms === 'S' ? 'S' : 'N';
+        $('artDiasExpira').value = a.diasExpiraWms ?? '';
+        $('artDiasVida').value = a.diasVidaWms ?? '';
+        actualizarExpiracion();
+    }
+    $('artExpira').addEventListener('change', actualizarExpiracion);
 
     function mensaje(id, texto, tipo) {
         const el = $(id);
@@ -203,6 +249,7 @@
             $('artMultiplo').value = '1';
             $('artBatch').value = 'S';
             configurarListas({});
+            cargarExpiracion();
             $('panelEdicion').classList.remove('d-none');
             mensaje('mensajeEdicion', '');
             $('panelEdicion').scrollIntoView({behavior:'smooth',block:'start'});
@@ -222,7 +269,7 @@
         if (!filas.length) {
             const tr = document.createElement('tr');
             const celda = td(tr, 'No se encontraron artículos.');
-            celda.colSpan = 6;
+            celda.colSpan = 7;
             tabla.appendChild(tr);
             return;
         }
@@ -234,6 +281,7 @@
             td(tr, articulo.medida);
             td(tr, articulo.tipoInventario);
             td(tr, articulo.requiereBatch);
+            td(tr, articulo.controlaExpiracion);
             const accion = document.createElement('td');
             accion.className = 'text-end';
             const btn = document.createElement('button');
@@ -290,6 +338,7 @@
             $('artUnidad').value = a.unidadNegocio == null ? '' : String(a.unidadNegocio);
             $('artBatch').value = a.requiereBatch || 'S';
             configurarListas(a);
+            cargarExpiracion(a);
             $('panelEdicion').classList.remove('d-none');
             mensaje('mensajeEdicion', '');
             $('panelEdicion').scrollIntoView({behavior:'smooth',block:'start'});
@@ -318,9 +367,7 @@
                 headers: {Accept:'application/json'}
             }));
             await buscarArticulos();
-            if ($('esNuevo').value === 'true') {
-                await abrirArticulo(data.codigoArticulo);
-            }
+            await abrirArticulo(data.codigoArticulo);
             mensaje('mensajeEdicion', data.mensaje || 'Artículo guardado correctamente.', 'ok');
         } catch (error) {
             mensaje('mensajeEdicion', error.message, 'error');

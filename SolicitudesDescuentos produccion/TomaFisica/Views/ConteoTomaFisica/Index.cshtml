@@ -326,63 +326,28 @@
             mensaje(mensajeToma, error.message, 'error');
         }
     }
-    // Se valida sin artículo. La respuesta que llega tarde no puede validar una localización ya cambiada.
+    // Solo formato local. No se consulta INV_LOC al digitar ni al escanear.
     async function validarLocalizacion(enfocarArticulo = false) {
         const loc = localiza.value.trim().toUpperCase();
         localiza.value = loc;
-        if (!secuencia) {
-            mensaje(mensajeLocaliza, 'Seleccione primero una toma física.', 'error');
-            return false;
-        }
-        if (localizacionConfirmada === loc && loc !== '') {
-            if (enfocarArticulo) codigo.focus();
-            return true;
-        }
-        if (validacionEnCurso?.localiza === loc && validacionEnCurso?.secuencia === secuencia &&
-            validacionEnCurso?.modo === modo) {
-            const valido = await validacionEnCurso.promise;
-            if (valido && enfocarArticulo) codigo.focus();
-            return valido;
-        }
-        const n = ++numeroSolicitudLoc;
-        const tomaActual = secuencia, modoActual = modo;
         localiza.classList.remove('campo-valido', 'campo-invalido');
-        if (!loc) {
+        let error = '';
+        if (!secuencia) error = 'Seleccione primero una toma física.';
+        else if (!loc) error = 'Debe indicar la localización.';
+        else if (loc.length > 15) error = 'La localización no puede superar 15 caracteres.';
+        else if (loc === '001') error = 'La localización 001 está reservada.';
+        if (error) {
+            localizacionConfirmada = '';
             localiza.classList.add('campo-invalido');
-            mensaje(mensajeLocaliza, 'Debe indicar la localización.', 'error');
-            if (enfocarArticulo) localiza.focus();
+            mensaje(mensajeLocaliza, error, 'error');
+            if (enfocarArticulo || document.activeElement === codigo) localiza.focus();
             return false;
         }
-        mensaje(mensajeLocaliza, 'Validando localización...', 'info');
-        const promise = (async () => {
-            try {
-                const respuesta = await fetch(`${urlValidarLocalizacion}?${params({secuencia:tomaActual,modo:modoActual,localiza:loc})}`,
-                    {headers:{Accept:'application/json'}});
-                const data = await leerJson(respuesta);
-                if (n !== numeroSolicitudLoc || secuencia !== tomaActual || modo !== modoActual ||
-                    localiza.value.trim().toUpperCase() !== loc) return false;
-                if (!respuesta.ok || data?.ok !== true) throw new Error(errorServidor(data, 'Localización inválida.'));
-                localizacionConfirmada = loc;
-                localiza.classList.add('campo-valido');
-                mensaje(mensajeLocaliza, data.mensaje ?? 'Localización válida.', 'ok');
-                return true;
-            } catch(error) {
-                if (n !== numeroSolicitudLoc || secuencia !== tomaActual || modo !== modoActual ||
-                    localiza.value.trim().toUpperCase() !== loc) return false;
-                localizacionConfirmada = '';
-                localiza.classList.add('campo-invalido');
-                mensaje(mensajeLocaliza, error.message, 'error');
-                if (document.activeElement === codigo) localiza.focus();
-                return false;
-            }
-        })();
-        validacionEnCurso = {localiza:loc, secuencia:tomaActual, modo:modoActual, promise};
-        const valido = await promise;
-        if (validacionEnCurso?.promise === promise) validacionEnCurso = null;
-        if (enfocarArticulo && n === numeroSolicitudLoc) {
-            if (valido) codigo.focus(); else localiza.focus();
-        }
-        return valido;
+        localizacionConfirmada = loc;
+        localiza.classList.add('campo-valido');
+        mensaje(mensajeLocaliza, 'Localización aceptada.', 'ok');
+        if (enfocarArticulo) codigo.focus();
+        return true;
     }
 
     async function resolverArticulo() {

@@ -325,6 +325,7 @@ WHERE SECUENCIA = :secuencia AND COD_LOTE = :lote
             detalle.ORIGEN = origen.Origen;
             detalle.BATCH = batchRes.Batch;
             detalle.FECHALOTE = batchRes.Fecha;
+            await AsegurarLocalizacionAsync(validacion.Toma!, localiza, cancellationToken);
             await _context.SaveChangesAsync(cancellationToken);
 
             await using (var auditoria = (OracleCommand)_context.Database.GetDbConnection().CreateCommand())

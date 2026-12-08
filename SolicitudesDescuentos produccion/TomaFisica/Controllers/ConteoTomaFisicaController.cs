@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Oracle.ManagedDataAccess.Client;
 using TomaFisica.Data;
 using TomaFisica.ModelsTomaFis;
 
@@ -292,8 +293,14 @@ public partial class ConteoTomaFisicaController : Controller
         detalle.ORIGEN = origenResult.Origen;
         detalle.BATCH = batchResult.Batch;
         detalle.FECHALOTE = batchResult.Fecha;
-        try { await _context.SaveChangesAsync(cancellationToken); }
-        catch (DbUpdateException ex)
+        try
+        {
+            await using var transaccion = await _context.Database.BeginTransactionAsync(cancellationToken);
+            await AsegurarLocalizacionAsync(toma, localizaKey, cancellationToken);
+            await _context.SaveChangesAsync(cancellationToken);
+            await transaccion.CommitAsync(cancellationToken);
+        }
+        catch (Exception ex) when (ex is DbUpdateException or OracleException)
         {
             _context.ChangeTracker.Clear();
             return StatusCode(500, new { ok = false, mensaje = "No fue posible guardar el conteo.",
@@ -564,21 +571,52 @@ public partial class ConteoTomaFisicaController : Controller
         return TomaValidacionResult.Exito(toma, bodega, modoKey);
     }
 
-    private async Task<ValidacionSimpleResult> ValidarLocalizacionAsync(
+    // Validar solamente el formato: la localización puede no existir todavía.
+    private Task<ValidacionSimpleResult> ValidarLocalizacionAsync(
         INV_TOMAFI toma, string localizaKey, CancellationToken ct)
     {
         if (localizaKey.Length == 0)
-            return ValidacionSimpleResult.Fallo("Debe indicar la localización.");
+            return Task.FromResult(ValidacionSimpleResult.Fallo("Debe indicar la localización."));
+        if (localizaKey.Length > 15)
+            return Task.FromResult(ValidacionSimpleResult.Fallo("La localización no puede superar 15 caracteres."));
         if (localizaKey == LotePredeterminado)
-            return ValidacionSimpleResult.Fallo("La localización 001 no se procesa en esta pantalla.");
-        var cia = Normalizar(toma.COD_CIA);
-        var bodega = Normalizar(toma.COD_BODEGA);
-        var existe = await _context.INV_LOCs.AsNoTracking().AnyAsync(x =>
-            x.COD_CIA != null && x.COD_BODEGA != null && x.LOCALIZA != null &&
-            x.COD_CIA.Trim() == cia && x.COD_BODEGA.Trim() == bodega &&
-            x.LOCALIZA.Trim().ToUpper() == localizaKey, ct);
-        return existe ? ValidacionSimpleResult.Exito() :
-            ValidacionSimpleResult.Fallo($"La localización {localizaKey} no existe en la bodega {bodega}.");
+            return Task.FromResult(ValidacionSimpleResult.Fallo("La localización 001 no se procesa en esta pantalla."));
+        return Task.FromResult(ValidacionSimpleResult.Exito());
+    }
+
+    // Se ejecuta únicamente al guardar un conteo válido y dentro de su transacción.
+    // Oracle puede detectar una inserción concurrente desde otra toma de la misma bodega.
+    // Se acepta el duplicado solamente si la clave solicitada ya existe; nunca se modifica.
+    private async Task AsegurarLocalizacionAsync(INV_TOMAFI toma, string localiza, CancellationToken ct)
+    {
+        var transaccion = _context.Database.CurrentTransaction
+            ?? throw new InvalidOperationException("La creación de localización requiere una transacción.");
+        await using var comando = (OracleCommand)_context.Database.GetDbConnection().CreateCommand();
+        comando.Transaction = (OracleTransaction)transaccion.GetDbTransaction();
+        comando.BindByName = true;
+        comando.CommandText = @"DECLARE
+    v_existe NUMBER;
+BEGIN
+    INSERT INTO TOMAFIS.INV_LOC
+        (COD_CIA, COD_BODEGA, LOCALIZA, DES_LOCALIZA, LOCAL1, REPLICA1)
+    SELECT :cia, :bodega, :localiza, :localiza, 'S', 'S'
+    FROM DUAL
+    WHERE NOT EXISTS (
+        SELECT 1 FROM TOMAFIS.INV_LOC
+        WHERE COD_CIA = :cia AND COD_BODEGA = :bodega
+          AND UPPER(TRIM(LOCALIZA)) = :localiza
+    );
+EXCEPTION
+    WHEN DUP_VAL_ON_INDEX THEN
+        SELECT COUNT(*) INTO v_existe FROM TOMAFIS.INV_LOC
+        WHERE COD_CIA = :cia AND COD_BODEGA = :bodega
+          AND UPPER(TRIM(LOCALIZA)) = :localiza;
+        IF v_existe = 0 THEN RAISE; END IF;
+END;";
+        comando.Parameters.Add("cia", OracleDbType.Varchar2).Value = "001";
+        comando.Parameters.Add("bodega", OracleDbType.Varchar2).Value = Normalizar(toma.COD_BODEGA);
+        comando.Parameters.Add("localiza", OracleDbType.Varchar2).Value = localiza;
+        await comando.ExecuteNonQueryAsync(ct);
     }
 
     private async Task<ArticuloResuelto?> ResolverArticuloAsync(
@@ -707,8 +745,7 @@ public partial class ConteoTomaFisicaController : Controller
         return CodigoInterpretadoResult.Exito(entrada, null);
     }
 
-    private string ObtenerCodCia() => User.FindFirst("CodCia")?.Value?.Trim()
-        ?? _configuration["TomaFisica:COD_CIA"]?.Trim() ?? "";
+    private string ObtenerCodCia() => "001";
     private string ObtenerCodSucursal() => User.FindFirst("CodSucursal")?.Value?.Trim()
         ?? _configuration["TomaFisica:COD_SUCURSAL"]?.Trim() ?? "";
     private static string? NormalizarModo(string? modo) => Normalizar(modo) is "1" or "2" or "3"

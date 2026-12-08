@@ -1,6 +1,6 @@
 /* Service worker sólo para recursos estáticos de Conteo Offline.
    No almacena sesiones, HTML de páginas autenticadas ni respuestas de API. */
-const CACHE = 'toma-fisica-conteos-static-v2';
+const CACHE = 'toma-fisica-conteos-static-v3';
 const ruta = archivo => new URL(archivo, self.location.href).pathname;
 const ARCHIVOS = [
     'offline/conteos.html',

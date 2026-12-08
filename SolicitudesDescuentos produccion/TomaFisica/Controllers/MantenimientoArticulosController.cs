@@ -52,7 +52,8 @@ public class MantenimientoArticulosController : Controller
                 descripcion = x.DESCRIPCION,
                 medida = x.MEDIDA,
                 tipoInventario = x.TIPOINVENTARIO,
-                requiereBatch = x.REQUIEREBATCH
+                requiereBatch = x.REQUIEREBATCH,
+                controlaExpiracion = x.IND_CONTROL_EXPIRA
             }).ToListAsync(cancellationToken);
 
         return Json(new
@@ -77,6 +78,10 @@ public class MantenimientoArticulosController : Controller
         if (articulo == null)
             return NotFound(new { ok = false, mensaje = "El artículo no existe." });
 
+        var expiracion = await _context.INV_ARTIC_EXPIRACIONs.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.COD_CIA.Trim() == "001" &&
+                x.COD_ARTICULO.Trim().ToUpper() == codigo, cancellationToken);
+
         return Json(new
         {
             ok = true,
@@ -91,7 +96,13 @@ public class MantenimientoArticulosController : Controller
                 subcategoria = articulo.SUBCATEGORIA?.Trim(),
                 unidadNegocio = articulo.UNIDADNEGOCIO,
                 origen = articulo.ORIGEN,
-                requiereBatch = articulo.REQUIEREBATCH?.Trim()
+                requiereBatch = articulo.REQUIEREBATCH?.Trim(),
+                controlaExpiracion = articulo.IND_CONTROL_EXPIRA?.Trim(),
+                tieneExpiracion = expiracion != null,
+                loteFusion = expiracion?.LOTE_FUSION?.Trim(),
+                loteWms = expiracion?.LOTE_WMS?.Trim(),
+                diasExpiraWms = expiracion?.DIAS_EXPIRA_WMS,
+                diasVidaWms = expiracion?.DIAS_VIDA_WMS
             }
         });
     }
@@ -146,7 +157,7 @@ public class MantenimientoArticulosController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Guardar(
-        [FromForm] EditarArticuloRequest datos, bool? uNIDADNEGOCIO, CancellationToken cancellationToken)
+        [FromForm] EditarArticuloRequest datos, CancellationToken cancellationToken)
     {
         var codigo = Normalizar(datos.CodigoArticulo);
         var descripcion = (datos.Descripcion ?? "").Trim().ToUpperInvariant();
@@ -155,6 +166,10 @@ public class MantenimientoArticulosController : Controller
         var categoria = (datos.Categoria ?? "").Trim();
         var subcategoria = (datos.Subcategoria ?? "").Trim();
         var requiereBatch = Normalizar(datos.RequiereBatch);
+        var controlaExpiracion = Normalizar(datos.ControlaExpiracion);
+        var loteFusion = Normalizar(datos.LoteFusion);
+        var loteWms = Normalizar(datos.LoteWms);
+        short? diasExpira = null, diasVida = null;
         var unidadNegocio = Normalizar(datos.UnidadNegocio);
         var origenTexto = (datos.Origen ?? "").Trim();
         var multiploTexto = (datos.MultiploCaja ?? "").Trim().Replace(',', '.');
@@ -172,6 +187,8 @@ public class MantenimientoArticulosController : Controller
             return BadRequest(new { ok = false, mensaje = "Categoría y subcategoría son obligatorias (máximo 50 caracteres cada una)." });
         if (requiereBatch is not ("S" or "N"))
             return BadRequest(new { ok = false, mensaje = "Requiere batch debe ser S o N." });
+        if (controlaExpiracion is not ("S" or "N"))
+            return BadRequest(new { ok = false, mensaje = "Controla expiración debe ser S o N." });
         byte? nuevaUnidadNegocio = null;
         if (unidadNegocio.Length > 0)
         {
@@ -264,6 +281,18 @@ FOR UPDATE";
             if (!esNuevo && articulo == null)
                 return NotFound(new { ok = false, mensaje = "El artículo ya no existe." });
 
+            var expiracion = await _context.INV_ARTIC_EXPIRACIONs.FirstOrDefaultAsync(x =>
+                x.COD_CIA.Trim() == "001" && x.COD_ARTICULO.Trim().ToUpper() == codigo,
+                cancellationToken);
+            var guardarExpiracion = expiracion != null || controlaExpiracion == "S";
+            if (guardarExpiracion)
+            {
+                if (loteFusion is not ("S" or "N") || loteWms is not ("S" or "N"))
+                    return BadRequest(new { ok = false, mensaje = "Lote Fusion y Lote WMS deben ser S o N." });
+                if (!TryDias(datos.DiasExpiraWms, out diasExpira) || !TryDias(datos.DiasVidaWms, out diasVida))
+                    return BadRequest(new { ok = false, mensaje = "Los días WMS deben ser enteros entre 0 y 32767 o quedar vacíos." });
+            }
+
             var cambios = new List<string>();
             void AgregarCambio(string campo, string? anterior, string? nuevo)
             {
@@ -298,6 +327,16 @@ FOR UPDATE";
             AgregarCambio("ORIGEN", articulo?.ORIGEN?.ToString(CultureInfo.InvariantCulture),
                 origen?.ToString(CultureInfo.InvariantCulture));
             AgregarCambio("REQUIEREBATCH", articulo?.REQUIEREBATCH, requiereBatch);
+            AgregarCambio("IND_CONTROL_EXPIRA", articulo?.IND_CONTROL_EXPIRA, controlaExpiracion);
+            if (guardarExpiracion)
+            {
+                AgregarCambio("EXPIRACION.IND_CONTROL_EXPIRA", expiracion?.IND_CONTROL_EXPIRA, controlaExpiracion);
+                AgregarCambio("EXPIRACION.TIPO_ARTICULO", expiracion?.TIPO_ARTICULO, tipo);
+                AgregarCambio("EXPIRACION.LOTE_FUSION", expiracion?.LOTE_FUSION, loteFusion);
+                AgregarCambio("EXPIRACION.LOTE_WMS", expiracion?.LOTE_WMS, loteWms);
+                AgregarCambio("EXPIRACION.DIAS_EXPIRA_WMS", expiracion?.DIAS_EXPIRA_WMS?.ToString(CultureInfo.InvariantCulture), diasExpira?.ToString(CultureInfo.InvariantCulture));
+                AgregarCambio("EXPIRACION.DIAS_VIDA_WMS", expiracion?.DIAS_VIDA_WMS?.ToString(CultureInfo.InvariantCulture), diasVida?.ToString(CultureInfo.InvariantCulture));
+            }
 
             if (cambios.Count == 0)
                 return Json(new { ok = true, mensaje = "No se detectaron cambios en el artículo.", codigoArticulo = articulo!.COD_ARTICULO.Trim() });
@@ -332,6 +371,25 @@ FOR UPDATE";
             articulo.UNIDADNEGOCIO = nuevaUnidadNegocio;
             articulo.ORIGEN = origen;
             articulo.REQUIEREBATCH = requiereBatch;
+            articulo.IND_CONTROL_EXPIRA = controlaExpiracion;
+
+            // El maestro y su configuración se guardan bajo la misma transacción.
+            // Guardar primero el maestro permite respetar una FK de expiración al artículo.
+            if (guardarExpiracion)
+            {
+                if (expiracion == null)
+                {
+                    if (esNuevo) await _context.SaveChangesAsync(cancellationToken);
+                    expiracion = new INV_ARTIC_EXPIRACION { COD_CIA = "001", COD_ARTICULO = articulo.COD_ARTICULO };
+                    _context.INV_ARTIC_EXPIRACIONs.Add(expiracion);
+                }
+                expiracion.IND_CONTROL_EXPIRA = controlaExpiracion;
+                expiracion.TIPO_ARTICULO = tipo;
+                expiracion.LOTE_FUSION = loteFusion;
+                expiracion.LOTE_WMS = loteWms;
+                expiracion.DIAS_EXPIRA_WMS = diasExpira;
+                expiracion.DIAS_VIDA_WMS = diasVida;
+            }
 
             _context.AUD_INV_ARTICULOs.Add(new AUD_INV_ARTICULO
             {
@@ -370,6 +428,16 @@ FOR UPDATE";
 
     private static string Normalizar(string? value) => (value ?? "").Trim().ToUpperInvariant();
 
+    private static bool TryDias(string? valor, out short? dias)
+    {
+        dias = null;
+        if (string.IsNullOrWhiteSpace(valor)) return true;
+        if (!short.TryParse(valor.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var numero) || numero < 0)
+            return false;
+        dias = numero;
+        return true;
+    }
+
     public sealed class EditarArticuloRequest
     {
         public bool EsNuevo { get; set; }
@@ -383,5 +451,10 @@ FOR UPDATE";
         public string? UnidadNegocio { get; set; }
         public string? Origen { get; set; }
         public string? RequiereBatch { get; set; }
+        public string? ControlaExpiracion { get; set; }
+        public string? LoteFusion { get; set; }
+        public string? LoteWms { get; set; }
+        public string? DiasExpiraWms { get; set; }
+        public string? DiasVidaWms { get; set; }
     }
 }
