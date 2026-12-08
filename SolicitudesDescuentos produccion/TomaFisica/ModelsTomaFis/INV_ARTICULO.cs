@@ -11,7 +11,7 @@ namespace TomaFisica.ModelsTomaFis
         }
 
         public string COD_ARTICULO { get; set; } = null!;
-        public byte? UNIDADNEGOCIO { get; set; }
+        public bool? UNIDADNEGOCIO { get; set; }
         public decimal MULTIPLOCAJA { get; set; }
         public string MEDIDA { get; set; } = null!;
         public string DESCRIPCION { get; set; } = null!;
@@ -20,6 +20,7 @@ namespace TomaFisica.ModelsTomaFis
         public string CATEGORIA { get; set; } = null!;
         public byte? ORIGEN { get; set; }
         public string REQUIEREBATCH { get; set; } = null!;
+        public string IND_CONTROL_EXPIRA { get; set; } = null!;
 
         public virtual ICollection<INV_ARTIC_CODBAR> INV_ARTIC_CODBARs { get; set; }
     }

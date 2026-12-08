@@ -97,6 +97,12 @@ namespace TomaFisica.Data
                     .HasMaxLength(100)
                     .IsUnicode(false);
 
+                entity.Property(e => e.IND_CONTROL_EXPIRA)
+                    .HasMaxLength(1)
+                    .IsUnicode(false)
+                    .HasDefaultValueSql("'N' ")
+                    .IsFixedLength();
+
                 entity.Property(e => e.MEDIDA)
                     .HasMaxLength(10)
                     .IsUnicode(false);
@@ -119,7 +125,7 @@ namespace TomaFisica.Data
                     .HasMaxLength(30)
                     .IsUnicode(false);
 
-                entity.Property(e => e.UNIDADNEGOCIO).HasColumnType("NUMBER(1)");
+                entity.Property(e => e.UNIDADNEGOCIO).HasPrecision(1);
             });
 
             modelBuilder.Entity<INV_ARTIC_CODBAR>(entity =>
