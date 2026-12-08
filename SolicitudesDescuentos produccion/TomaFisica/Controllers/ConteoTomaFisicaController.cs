@@ -603,13 +603,13 @@ BEGIN
     FROM DUAL
     WHERE NOT EXISTS (
         SELECT 1 FROM TOMAFIS.INV_LOC
-        WHERE COD_CIA = :cia AND COD_BODEGA = :bodega
+        WHERE TRIM(COD_CIA) = :cia AND TRIM(COD_BODEGA) = :bodega
           AND UPPER(TRIM(LOCALIZA)) = :localiza
     );
 EXCEPTION
     WHEN DUP_VAL_ON_INDEX THEN
         SELECT COUNT(*) INTO v_existe FROM TOMAFIS.INV_LOC
-        WHERE COD_CIA = :cia AND COD_BODEGA = :bodega
+        WHERE TRIM(COD_CIA) = :cia AND TRIM(COD_BODEGA) = :bodega
           AND UPPER(TRIM(LOCALIZA)) = :localiza;
         IF v_existe = 0 THEN RAISE; END IF;
 END;";
