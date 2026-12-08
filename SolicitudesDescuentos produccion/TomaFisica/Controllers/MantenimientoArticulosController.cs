@@ -146,7 +146,7 @@ public class MantenimientoArticulosController : Controller
     [HttpPost]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Guardar(
-        [FromForm] EditarArticuloRequest datos, CancellationToken cancellationToken)
+        [FromForm] EditarArticuloRequest datos, bool? uNIDADNEGOCIO, CancellationToken cancellationToken)
     {
         var codigo = Normalizar(datos.CodigoArticulo);
         var descripcion = (datos.Descripcion ?? "").Trim().ToUpperInvariant();

@@ -20,6 +20,7 @@ namespace TomaFisica.Data
         public virtual DbSet<AUD_INV_ARTICULO> AUD_INV_ARTICULOs { get; set; } = null!;
         public virtual DbSet<INV_ARTICULO> INV_ARTICULOs { get; set; } = null!;
         public virtual DbSet<INV_ARTIC_CODBAR> INV_ARTIC_CODBARs { get; set; } = null!;
+        public virtual DbSet<INV_ARTIC_EXPIRACION> INV_ARTIC_EXPIRACIONs { get; set; } = null!;
         public virtual DbSet<INV_BODEGA> INV_BODEGAs { get; set; } = null!;
         public virtual DbSet<INV_CATEGORIA> INV_CATEGORIAs { get; set; } = null!;
         public virtual DbSet<INV_DETTOMAFI> INV_DETTOMAFIs { get; set; } = null!;
@@ -177,6 +178,45 @@ namespace TomaFisica.Data
                     .HasForeignKey(d => d.COD_ARTICULO)
                     .OnDelete(DeleteBehavior.ClientSetNull)
                     .HasConstraintName("INVARTICULO_ARTICCODBAR_FK");
+            });
+
+            modelBuilder.Entity<INV_ARTIC_EXPIRACION>(entity =>
+            {
+                entity.HasKey(e => new { e.COD_CIA, e.COD_ARTICULO });
+
+                entity.ToTable("INV_ARTIC_EXPIRACION");
+
+                entity.Property(e => e.COD_CIA)
+                    .HasMaxLength(3)
+                    .IsUnicode(false)
+                    .HasDefaultValueSql("'001' ");
+
+                entity.Property(e => e.COD_ARTICULO)
+                    .HasMaxLength(20)
+                    .IsUnicode(false);
+
+                entity.Property(e => e.DIAS_EXPIRA_WMS).HasPrecision(5);
+
+                entity.Property(e => e.DIAS_VIDA_WMS).HasPrecision(5);
+
+                entity.Property(e => e.IND_CONTROL_EXPIRA)
+                    .HasMaxLength(1)
+                    .IsUnicode(false)
+                    .IsFixedLength();
+
+                entity.Property(e => e.LOTE_FUSION)
+                    .HasMaxLength(1)
+                    .IsUnicode(false)
+                    .IsFixedLength();
+
+                entity.Property(e => e.LOTE_WMS)
+                    .HasMaxLength(1)
+                    .IsUnicode(false)
+                    .IsFixedLength();
+
+                entity.Property(e => e.TIPO_ARTICULO)
+                    .HasMaxLength(30)
+                    .IsUnicode(false);
             });
 
             modelBuilder.Entity<INV_BODEGA>(entity =>
