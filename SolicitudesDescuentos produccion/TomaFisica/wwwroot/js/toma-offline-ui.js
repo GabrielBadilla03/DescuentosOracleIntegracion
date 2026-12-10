@@ -336,7 +336,9 @@
         const extra = document.createElement('div');
         extra.className = 'consulta-extra';
         const origenDesc=(snapshot.origenes||[]).find(o=>String(o.codigo)===String(fila.origen))?.descripcion;
-        const fecha=fila.estado==='oracle'?fila.fechaLote:(snapshot.batches||[]).find(b=>upper(b.batch)===upper(fila.batch)&&upper(b.articulo)===upper(fila.codigoArticulo))?.fecha;
+        const fecha=fila.estado==='oracle'?fila.fechaLote:
+            (articulos.get(upper(fila.codigoArticulo))?.requiereBatch ?
+                (snapshot.batches||[]).find(b=>upper(b.batch)===upper(fila.batch)&&upper(b.articulo)===upper(fila.codigoArticulo))?.fecha : null);
         const extras=[];
         if(fila.origen!=null&&fila.origen!=='') extras.push('Origen: '+fila.origen+(origenDesc?' - '+origenDesc:''));
         if(fila.batch) extras.push('Batch: '+fila.batch);

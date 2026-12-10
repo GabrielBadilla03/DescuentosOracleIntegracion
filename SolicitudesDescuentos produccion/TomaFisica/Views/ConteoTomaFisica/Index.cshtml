@@ -244,6 +244,11 @@
         temporizadorAutoGuardar = null;
         versionToma++;
         secuencia = 0;
+        totalGuardados = 0;
+        $('contadorGuardados').textContent = 'Guardados: 0';
+        $('ultimosLista').replaceChildren();
+        $('ultimosContenedor').classList.add('d-none-forzada');
+        mensaje(mensajeConsulta, '');
         invalidarLocalizacion();
         $('infoToma').classList.add('d-none-forzada');
         $('cardCaptura').classList.add('d-none-forzada');
@@ -350,9 +355,10 @@
         } catch(error) {
             if (v !== versionToma) return;
             limpiarToma(); selectToma.value = '';
+            selectToma.disabled = false; btnBuscarToma.disabled = false;
             mensaje(mensajeToma, error.message, 'error');
         } finally {
-            if (v === versionToma || secuencia === 0) { selectToma.disabled = false; btnBuscarToma.disabled = false; }
+            if (v === versionToma) { selectToma.disabled = false; btnBuscarToma.disabled = false; }
         }
     }
     async function buscarConsecutivo() {
@@ -678,7 +684,7 @@
     for (const boton of botonesModo) {
         boton.addEventListener('click', async () => {
             const nuevoModo = boton.dataset.modo;
-            if (!nuevoModo || nuevoModo === modo) return;
+            if (guardando || !nuevoModo || nuevoModo === modo) return;
             modo = nuevoModo; ponerModoActivo();
             totalGuardados = 0;
             $('contadorGuardados').textContent = 'Guardados: 0';
@@ -690,7 +696,10 @@
     }
     $('btnCapturar').addEventListener('click', () => mostrarVentana('capturar'));
     $('btnConsultar').addEventListener('click', () => mostrarVentana('consultar'));
-    selectToma.addEventListener('change', cargarToma);
+    selectToma.addEventListener('change', () => {
+        if (guardando) { selectToma.value = String(secuencia); return; }
+        void cargarToma();
+    });
     btnBuscarToma.addEventListener('click', () => { if (!guardando) void buscarConsecutivo(); });
     inputConsecutivo.addEventListener('keydown', e => {
         if (e.key === 'Enter') { e.preventDefault(); if (!btnBuscarToma.disabled && !guardando) void buscarConsecutivo(); }
