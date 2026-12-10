@@ -14,8 +14,49 @@
     const urlIdentidad = new URL('ConteoTomaFisica/OfflineIdentidad', base);
     const urlSync = new URL('ConteoTomaFisica/OfflineSincronizar', base);
     const upper = x => String(x ?? '').trim().toUpperCase();
+    const cantidadValida = x => /^[0-9]{1,10}(?:[.,][0-9]{1,4})?$/.test(String(x??'').trim());
     const filaKey = (l,a) => upper(l) + '|' + upper(a);
     let snapshot = null, preparando = false, sincronizando = false, filas = [];
+    let preparaciones = [], guardandoLocal = false, temporizadorLocal = null, articuloPrecargado = '';
+    const selectoresPreparados = [ ['preparacion','consecutivoPreparada','buscarTomaPreparada','mensajeTomaPreparada'],
+        ['selectTomaCaptura','consecutivoCaptura','buscarTomaCaptura','mensajeTomaCaptura'],
+        ['selectTomaConsulta','consecutivoConsulta','buscarTomaConsulta','mensajeTomaConsulta'] ];
+    function etapaNombre(modo) { return String(modo)==='3'?'Verificación':'Conteo '+modo; }
+    function bloquearCambioToma() { return preparando || sincronizando || guardandoLocal || $('sincronizarIis').disabled; }
+    function sincronizarSelectores(key) {
+        const p=preparaciones.find(x=>x.clave===key);
+        for (const [sel,entrada] of selectoresPreparados) {
+            $(sel).value=key; $(entrada).value=p?String(p.secuencia):'';
+        }
+    }
+    async function seleccionarPreparada(key, mensajeId) {
+        if (bloquearCambioToma()) { sincronizarSelectores(snapshot?.clave||''); mensaje(mensajeId,'Espere a que termine la operación actual.','error'); return; }
+        if (!key || !preparaciones.some(p=>p.clave===key)) { sincronizarSelectores(snapshot?.clave||''); mensaje(mensajeId,'Seleccione una toma preparada.','error'); return; }
+        sincronizarSelectores(key);
+        await cargarPreparacion(key);
+        mensaje(mensajeId, snapshot?.clave===key?'Toma '+snapshot.secuencia+' · '+etapaNombre(snapshot.modo)+' seleccionada.':'No se pudo cargar la toma.', snapshot?.clave===key?'ok':'error');
+        if (mensajeId==='mensajeTomaConsulta') void consultarLocal();
+    }
+    for (const [sel,entrada,boton,msg] of selectoresPreparados) {
+        $(sel).addEventListener('change',()=>void seleccionarPreparada($(sel).value,msg));
+        const buscar=()=>{
+            const valor=$(entrada).value.trim(), n=Number(valor);
+            if (!/^[0-9]{1,10}$/.test(valor)||!Number.isSafeInteger(n)||n<=0||n>2147483647) { mensaje(msg,'Digite un consecutivo válido.','error'); return; }
+            let coincidencias=preparaciones.filter(p=>Number(p.secuencia)===n);
+            if(snapshot) {
+                const mismaSesion=coincidencias.filter(p=>upper(p.usuario)===upper(snapshot.usuario)&&upper(p.cia)===upper(snapshot.cia)&&upper(p.sucursal)===upper(snapshot.sucursal));
+                if(mismaSesion.length) coincidencias=mismaSesion;
+                const mismaEtapa=coincidencias.filter(p=>String(p.modo)===String(snapshot.modo));
+                if(mismaEtapa.length) coincidencias=mismaEtapa;
+            }
+            if(coincidencias.length!==1) {
+                mensaje(msg,coincidencias.length?'Hay varias preparaciones para ese consecutivo. Seleccione la etapa y el usuario en la lista.':'La toma '+n+' no está descargada en este dispositivo. Prepárela desde Tomas.','error'); return;
+            }
+            void seleccionarPreparada(coincidencias[0].clave,msg);
+        };
+        $(boton).addEventListener('click',buscar);
+        $(entrada).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();buscar();}});
+    }
     let articulos = new Map(), codigos = new Map(), localizaciones = new Set(),
         origenes = new Set(), batches = new Set(), previos = new Map();
 
@@ -54,33 +95,32 @@
     }
     async function cargarPreparaciones(seleccionar = '') {
         const todas = await DB.listarPreparaciones();
-        $('preparacion').innerHTML = '';
+        preparaciones = todas;
+        for (const [sel] of selectoresPreparados) {
+            const lista=$(sel);
+            lista.replaceChildren(new Option(todas.length?'Seleccione una toma':'No hay tomas preparadas',''));
+            lista.disabled=!todas.length;
+            for(const p of todas)
+                lista.add(new Option('Toma '+p.secuencia+' · '+etapaNombre(p.modo)+' · '+p.bodega+' · '+p.usuario,p.clave));
+        }
         if (!todas.length) {
-            const o = document.createElement('option'); o.value = '';
-            o.textContent = 'No hay tomas preparadas'; $('preparacion').appendChild(o);
-            $('preparacion').disabled = true; $('guardar').disabled = true;
-            estado('No hay datos offline. Conéctese y prepare una toma desde Conteo Toma Física.', 'error');
+            $('guardar').disabled = true;
+            estado('No hay datos offline. Conéctese y prepare una toma desde Tomas.', 'error');
             return;
         }
-        $('preparacion').disabled = false;
-        for (const p of todas) {
-            const o = document.createElement('option');
-            o.value = p.clave;
-            o.textContent = 'Toma '+p.secuencia+' · Conteo '+p.modo+' · '+p.bodega+' · '+p.usuario;
-            $('preparacion').appendChild(o);
-        }
-        const key = seleccionar && todas.some(x=>x.clave===seleccionar) ?
-            seleccionar : todas[0].clave;
-        $('preparacion').value = key;
+        const key = [seleccionar,snapshot?.clave].find(k=>k&&todas.some(x=>x.clave===k)) || todas[0].clave;
+        sincronizarSelectores(key);
         await cargarPreparacion(key);
     }
     async function cargarPreparacion(key) {
         if (sincronizando) return;
         preparando = true;
+        clearTimeout(temporizadorLocal); temporizadorLocal=null; articuloPrecargado='';
         try {
             snapshot = await DB.obtenerPreparacion(key);
             if (!snapshot) throw new Error('No se encontró la toma preparada.');
             seleccionarCatalogos(snapshot);
+            sincronizarSelectores(key);
             for (const b of document.querySelectorAll('[data-etapa]')) {
                 const activo=b.dataset.etapa===String(snapshot.modo);
                 b.className='boton '+(activo?'principal':'secundario');
@@ -110,7 +150,8 @@
             mensaje('mensajeCaptura','');
             await refrescarFilas();
             estado('Modo local listo. Los datos de esta preparación se consultan sin internet.', 'ok');
-            $('localiza').focus();
+            if (!$('pasoCaptura').hidden) $('localiza').focus();
+            if (!$('pasoConsulta').hidden) void consultarLocal();
         } catch(e) {
             estado(e.message,'error');
             $('guardar').disabled = true;
@@ -155,9 +196,9 @@
             throw new Error('El artículo no existe en la preparación descargada.');
         const referencia = previos.get(filaKey(localiza,articuloKey));
         const modo = String(snapshot.modo);
-        if (modo === '2' && referencia?.conteo1 == null)
+        if (modo === '2' && (referencia?.conteo1 == null || Number(referencia.conteo1)<0))
             throw new Error('No existe Conteo 1 confirmado para esta línea.');
-        if (modo === '3' && referencia?.conteo2 == null)
+        if (modo === '3' && (referencia?.conteo2 == null || Number(referencia.conteo2)<0))
             throw new Error('No existe Conteo 2 confirmado para esta línea.');
         const contado = modo === '1' ? referencia?.conteo1 : modo === '2' ? referencia?.conteo2 : referencia?.conteo3;
         if (contado != null) throw new Error('Este conteo ya estaba registrado en Oracle.');
@@ -294,7 +335,13 @@
         );
         const extra = document.createElement('div');
         extra.className = 'consulta-extra';
-        extra.textContent = 'Origen: '+(fila.origen || '-')+' · Batch: '+(fila.batch || '-');
+        const origenDesc=(snapshot.origenes||[]).find(o=>String(o.codigo)===String(fila.origen))?.descripcion;
+        const fecha=fila.estado==='oracle'?fila.fechaLote:(snapshot.batches||[]).find(b=>upper(b.batch)===upper(fila.batch)&&upper(b.articulo)===upper(fila.codigoArticulo))?.fecha;
+        const extras=[];
+        if(fila.origen!=null&&fila.origen!=='') extras.push('Origen: '+fila.origen+(origenDesc?' - '+origenDesc:''));
+        if(fila.batch) extras.push('Batch: '+fila.batch);
+        if(fecha) { const d=String(fecha).slice(0,10).split('-'); extras.push('Fecha lote: '+(d.length===3?d.reverse().join('/'):fecha)); }
+        extra.textContent=extras.length?extras.join(' · '):'Sin origen / batch';
         const estado = document.createElement('div');
         estado.className = 'consulta-estado '+fila.estado;
         estado.textContent = fila.estado === 'oracle' ? 'Registrado en Oracle · solo consulta' :
@@ -314,6 +361,14 @@
         const localiza = upper($('consultaLocaliza').value);
         const codigoEntrada = upper($('consultaCodigo').value);
         const codigo = codigos.get(codigoEntrada) || codigoEntrada;
+        try {
+            if (localiza) validarFormatoLocalizacion(localiza);
+            if (codigo && !articulos.has(codigo)) throw new Error('El artículo o código de barras no existe en el catálogo descargado.');
+        } catch(e) {
+            mensaje('mensajeConsultaLocal',e.message,'error');
+            $('tituloResultadoLocal').textContent='';
+            return;
+        }
         const filtroEstado = $('consultaEstado').value;
         const localMap = new Map(filas.map(x=>[filaKey(x.localiza,x.codigoArticulo),x]));
         const resultados = [];
@@ -323,22 +378,29 @@
             resultados.push({
                 localiza:remoto.localiza,codigoArticulo:remoto.articulo,
                 conteo1:remoto.conteo1,conteo2:remoto.conteo2,conteo3:remoto.conteo3,
-                origen:remoto.origen,batch:remoto.batch,estado:'oracle'
+                origen:remoto.origen,batch:remoto.batch,fechaLote:remoto.fechaLote,estado:'oracle'
             });
         }
         resultados.push(...filas);
-        const visibles = resultados.filter(x=>
-            (!localiza || upper(x.localiza).includes(localiza)) &&
-            (!codigo || upper(x.codigoArticulo).includes(codigo)) &&
-            (!filtroEstado || x.estado===filtroEstado));
+        const modo=String(snapshot.modo);
+        const validoPrevio=v=>v!=null&&Number(v)>=0;
+        const visibles = resultados.filter(x=>{
+            const ref=previos.get(filaKey(x.localiza,x.codigoArticulo));
+            return (modo!=='2'||validoPrevio(ref?.conteo1)) &&
+                (modo!=='3'||validoPrevio(ref?.conteo2)) &&
+                (!localiza || upper(x.localiza)===localiza) &&
+                (!codigo || upper(x.codigoArticulo)===codigo) &&
+                (!filtroEstado || x.estado===filtroEstado);
+        }).sort((a,b)=>upper(a.localiza).localeCompare(upper(b.localiza))||
+            upper(a.codigoArticulo).localeCompare(upper(b.codigoArticulo)));
         const limite=200;
         const titulo = $('tituloResultadoLocal');
         titulo.textContent='Conteo '+snapshot.modo+' · Registros: '+visibles.length+
             (visibles.length > limite ? ' · Máximo 200, utilice filtros' : '');
-        $('mensajeConsultaLocal').textContent=visibles.length ?
+        mensaje('mensajeConsultaLocal',visibles.length ?
             'Resultados locales y registros descargados de Oracle.' :
-            'No se encontraron conteos con los filtros indicados.';
-        for (const x of visibles.slice(0,limite).reverse())
+            'No se encontraron conteos con los filtros indicados.','ok');
+        for (const x of visibles.slice(0,limite))
             lista.appendChild(crearTarjetaConsulta(x));
     }
     async function refrescarFilas() {
@@ -408,8 +470,9 @@
         const delimiter = snapshot.delimitador || '%';
         const idx = codigo.indexOf(delimiter);
         if (idx > 0) {
-            cantidadCodigo = codigo.slice(idx+delimiter.length);
-            codigo = codigo.slice(0,idx);
+            cantidadCodigo = codigo.slice(idx+delimiter.length).trim();
+            if(!cantidadValida(cantidadCodigo)) throw new Error('La cantidad incluida en el código no es válida.');
+            codigo = codigo.slice(0,idx).trim();
         }
         const articuloCodigo = codigos.get(codigo) || codigo;
         const articulo = articulos.get(articuloCodigo);
@@ -463,9 +526,9 @@
         const articuloKey = upper(articulo.codigo);
         const referencia = previos.get(filaKey(localiza, articuloKey));
         const modo = String(snapshot.modo);
-        if (modo === '2' && referencia?.conteo1 == null)
+        if (modo === '2' && (referencia?.conteo1 == null || Number(referencia.conteo1)<0))
             throw new Error('Este artículo y localización no tienen Conteo 1 confirmado en Oracle.');
-        if (modo === '3' && referencia?.conteo2 == null)
+        if (modo === '3' && (referencia?.conteo2 == null || Number(referencia.conteo2)<0))
             throw new Error('Este artículo y localización no tienen Conteo 2 confirmado en Oracle.');
         const actual = modo === '1' ? referencia?.conteo1 : modo === '2' ? referencia?.conteo2 : referencia?.conteo3;
         if (actual != null)
@@ -516,8 +579,15 @@
                         'Batch obligatorio para este artículo' : 'Batch opcional';
                     $('labelBatchLocal').textContent = dato.articulo.requiereBatch ?
                         'Batch (obligatorio)' : 'Batch (opcional)';
-                    if (dato.cantidadCodigo && !$('cantidad').value.trim())
-                        $('cantidad').value = dato.cantidadCodigo;
+                    const key=filaKey($('localiza').value,dato.articuloKey);
+                    if (articuloPrecargado!==key) {
+                        articuloPrecargado=key;
+                        const pendiente=filas.find(f=>filaKey(f.localiza,f.codigoArticulo)===key&&['pendiente','error'].includes(f.estado));
+                        if(dato.cantidadCodigo) $('cantidad').value=dato.cantidadCodigo;
+                        else if(pendiente) $('cantidad').value=pendiente.cantidad;
+                        const ref=pendiente||(dato.modo!=='1'?dato.referencia:null);
+                        if(ref) { $('origen').value=ref.origen??''; $('batch').value=ref.batch??''; }
+                    }
                 }
             } catch (error) {
                 marcarCampo(pasosCaptura[i], error.message, true);
@@ -549,13 +619,16 @@
     }
     async function guardar(e) {
         e.preventDefault();
-        if (preparando || sincronizando) return;
+        if (preparando || sincronizando || guardandoLocal || $('sincronizarIis').disabled) return;
+        clearTimeout(temporizadorLocal); temporizadorLocal=null;
+        guardandoLocal=true;
         try {
             const r = validarCaptura();
             if (!r) return;
             const row = await DB.guardarConteo(snapshot.clave,r);
             await refrescarFilas();
             mensaje('mensajeCaptura','Guardado LOCALMENTE: '+row.codigoArticulo+' = '+row.cantidad,'ok');
+            articuloPrecargado='';
             $('codigo').value=''; $('cantidad').value=''; $('batch').value='';
             $('origen').value=''; $('descripcionArticulo').textContent = 'Escanee un artículo o código de barras.';
             $('metaArticuloLocal').textContent='';
@@ -563,6 +636,7 @@
             limpiarValidacionCampos();
             $('codigo').focus();
         } catch(e) { mensaje('mensajeCaptura',e.message,'error'); }
+        finally { guardandoLocal=false; }
     }
     async function sincronizar() {
         if (sincronizando || preparando || !snapshot) return;
@@ -658,7 +732,7 @@
                 conteos.filter(x=>['pendiente','error','incierto'].includes(x.estado))
                     .map(x=>x.idOperacion));
             await refrescarFilas();
-            estado('Archivo para sincronizar exportado. Abra la página web principal y use «Sincronizar archivo local». Después importe aquí el resultado. Los registros exportados quedan bloqueados para edición.','ok');
+            estado('Archivo para sincronizar exportado. Abra la página web de conteos con ?transferencia=1 al final de la URL y use «Sincronizar archivo local». Después importe aquí el resultado. Los registros exportados quedan bloqueados para edición.','ok');
         } else {
             estado('Respaldo de seguridad exportado. Guárdelo en una ubicación segura.','ok');
         }
@@ -681,14 +755,13 @@
     for (const b of document.querySelectorAll('[data-etapa]')) {
         b.addEventListener('click',async()=>{
             const preparados=await DB.listarPreparaciones();
-            const nueva=preparados.find(x=>String(x.modo)===b.dataset.etapa);
+            const candidatas=preparados.filter(x=>String(x.modo)===b.dataset.etapa);
+            const nueva=candidatas.find(x=>Number(x.secuencia)===Number(snapshot?.secuencia)&&upper(x.usuario)===upper(snapshot?.usuario)&&upper(x.cia)===upper(snapshot?.cia)&&upper(x.sucursal)===upper(snapshot?.sucursal)) || (candidatas.length===1?candidatas[0]:null);
             if (!nueva) {
-                estado('No hay preparación local de Conteo '+b.dataset.etapa+
-                    '. Descargue esa etapa desde la web e importe el archivo antes de contar.','error');
+                estado(candidatas.length?'Seleccione la toma y etapa deseadas en la lista.':'No hay preparación local para '+etapaNombre(b.dataset.etapa)+'. Descárguela desde Tomas.','error');
                 return;
             }
-            $('preparacion').value=nueva.clave;
-            await cargarPreparacion(nueva.clave);
+            await seleccionarPreparada(nueva.clave,'mensajeTomaPreparada');
         });
     }
     $('tabCapturar').addEventListener('click',()=>mostrarVentana('capturar'));
@@ -703,8 +776,37 @@
     document.addEventListener('tomafisica:preparada',e=>{
         void cargarPreparaciones(e.detail?.clave || '');
     });
-    $('preparacion').addEventListener('change',e=>{void cargarPreparacion(e.target.value);});
+
     $('formCaptura').addEventListener('submit',e=>{void guardar(e);});
+    function programarAutoGuardadoLocal() {
+        clearTimeout(temporizadorLocal); temporizadorLocal=null;
+        if(!snapshot||bloquearCambioToma()||$('pasoCaptura').hidden||!$('cantidad').value.trim()) return;
+        try {
+            const {articulo}=validarArticulo();
+            if(String(snapshot.modo)==='1'&&!$('origen').value.trim()) return;
+            if(articulo.requiereBatch&&!$('batch').value.trim()&&String(snapshot.modo)==='1') return;
+        } catch { return; }
+        const key=snapshot.clave, loc=$('localiza').value, cod=$('codigo').value;
+        temporizadorLocal=setTimeout(()=>{
+            temporizadorLocal=null;
+            if(snapshot?.clave===key&&loc===$('localiza').value&&cod===$('codigo').value&&
+                !$('pasoCaptura').hidden&&document.activeElement!==$('batch')&&!bloquearCambioToma())
+                $('formCaptura').requestSubmit();
+        },800);
+    }
+    for (const id of ['cantidad','origen','batch']) $(id).addEventListener('change',programarAutoGuardadoLocal);
+    $('batch').addEventListener('blur',programarAutoGuardadoLocal);
+    for(const id of ['localiza','codigo','cantidad','origen','batch']) $(id).addEventListener('input',()=>{
+        clearTimeout(temporizadorLocal); temporizadorLocal=null;
+        if(id==='localiza'||id==='codigo') {
+            if(articuloPrecargado) { $('cantidad').value=''; $('origen').value=''; $('batch').value=''; }
+            articuloPrecargado='';
+        }
+    });
+    for(const id of ['consultaLocaliza','consultaCodigo']) $(id).addEventListener('keydown',e=>{
+        if(e.key==='Enter'){e.preventDefault();void consultarLocal();}
+    });
+    $('consultaEstado').addEventListener('change',()=>void consultarLocal());
     // Enter del escáner: jamás saltar al campo siguiente si el actual o
     // cualquier campo anterior es inválido. Tab y clic también deben respetarlo.
     for (let i = 0; i < pasosCaptura.length; i++) {

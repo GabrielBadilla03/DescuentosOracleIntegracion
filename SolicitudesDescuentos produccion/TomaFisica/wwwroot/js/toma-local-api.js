@@ -11,8 +11,10 @@ const api = (path, options = {}) => fetch('/api/' + path, {
 });
 const norm = value => String(value ?? '').trim().toUpperCase();
 function aviso(texto, error = false) {
-    $('mensajeConexion').textContent = texto;
-    $('mensajeConexion').className = 'mensaje '+(error?'error':'ok');
+    for (const id of ['mensajeConexion','mensajeTomasIis']) {
+        $(id).textContent = texto;
+        $(id).className = 'mensaje '+(error?'error':'ok');
+    }
 }
 async function leer(respuesta) {
     const json = await respuesta.json().catch(()=>null);
@@ -29,16 +31,51 @@ function setConectado(ok, usuario='') {
     $('estadoIis').textContent = ok ? 'Sesión: '+usuario : 'Sin iniciar sesión';
     if (ok) $('passwordIis').value='';
 }
-async function listar() {
+let versionLista = 0;
+async function listar(consecutivo = '') {
     const modo=$('etapaIis').value;
+    const version=++versionLista;
+    $('tomasIis').disabled=true;
+    $('buscarTomaIis').disabled=true;
+    $('prepararTomaIis').disabled=true;
     $('tomasIis').replaceChildren(new Option('Consultando IIS...', ''));
-    const datos=await leer(await api('tomas?modo='+encodeURIComponent(modo)));
-    $('tomasIis').replaceChildren();
-    for(const t of (datos.tomas||[]))
-        $('tomasIis').add(new Option('Toma '+t.secuencia+' · '+t.codBodega+' · '+(t.desBodega||''),String(t.secuencia)));
-    if (!(datos.tomas||[]).length)
-        $('tomasIis').add(new Option('No hay tomas disponibles para esta etapa',''));
+    try {
+        const datos=await leer(await api('tomas?modo='+encodeURIComponent(modo)));
+        if (version !== versionLista) return;
+        $('tomasIis').replaceChildren(new Option('Seleccione una toma', ''));
+        for(const t of (datos.tomas||[]))
+            $('tomasIis').add(new Option('Toma '+t.secuencia+' · '+t.codBodega+' · '+(t.desBodega||''),String(t.secuencia)));
+        if (!(datos.tomas||[]).length)
+            aviso('No hay tomas disponibles para esta etapa.',true);
+        if (consecutivo) {
+            const existe=[...$('tomasIis').options].some(o=>o.value===consecutivo);
+            if (!existe) { aviso('La toma '+consecutivo+' no está disponible para esta etapa.',true); return; }
+            $('tomasIis').value=consecutivo;
+            $('consecutivoIis').value=consecutivo;
+            aviso('Toma '+consecutivo+' seleccionada. Puede descargarla y comenzar.');
+        }
+    } catch(e) {
+        if(version===versionLista) { $('tomasIis').replaceChildren(new Option('Sin tomas','')); aviso(e.message,true); }
+    } finally {
+        if(version===versionLista) {
+            $('tomasIis').disabled=false;
+            $('buscarTomaIis').disabled=false;
+            $('prepararTomaIis').disabled=false;
+        }
+    }
 }
+function buscarConsecutivoIis() {
+    const entrada=$('consecutivoIis').value.trim(), n=Number(entrada);
+    if (!/^[0-9]{1,10}$/.test(entrada) || !Number.isSafeInteger(n) || n<=0 || n>2147483647) {
+        aviso('Digite un consecutivo válido.',true); return;
+    }
+    void listar(String(n));
+}
+$('buscarTomaIis').addEventListener('click',buscarConsecutivoIis);
+$('consecutivoIis').addEventListener('keydown',e=>{
+    if(e.key==='Enter'){e.preventDefault();if(!$('buscarTomaIis').disabled)buscarConsecutivoIis();}
+});
+$('tomasIis').addEventListener('change',()=>{$('consecutivoIis').value=$('tomasIis').value;});
 $('formLoginIis').addEventListener('submit',async e=>{
     e.preventDefault();
     $('entrarIis').disabled=true;
@@ -53,8 +90,14 @@ $('formLoginIis').addEventListener('submit',async e=>{
     } catch (e) {aviso(e.message,true);}
     finally {$('entrarIis').disabled=false;}
 });
-$('actualizarTomasIis').addEventListener('click',()=>listar().catch(e=>aviso(e.message,true)));
-$('etapaIis').addEventListener('change',()=>listar().catch(e=>aviso(e.message,true)));
+$('actualizarTomasIis').addEventListener('click',()=>{
+    const entrada=$('consecutivoIis').value.trim();
+    void listar(/^[0-9]+$/.test(entrada)?String(Number(entrada)):'');
+});
+$('etapaIis').addEventListener('change',()=>{
+    const entrada=$('consecutivoIis').value.trim();
+    void listar(/^[0-9]+$/.test(entrada)?String(Number(entrada)):'');
+});
 $('salirIis').addEventListener('click',async()=>{
     await api('salir',{method:'POST'});
     setConectado(false);

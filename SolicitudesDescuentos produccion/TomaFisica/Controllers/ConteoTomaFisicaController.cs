@@ -626,7 +626,7 @@ END;";
         if (key.Length == 0) return null;
         var codigoPorBarra = await _context.INV_ARTIC_CODBARs.AsNoTracking()
             .Where(x => x.COD_CIA != null && x.COD_BARRAS != null &&
-                x.COD_CIA.Trim() == codCia && x.COD_BARRAS.Trim() == codigoEntrada.Trim())
+                x.COD_CIA.Trim() == codCia && x.COD_BARRAS.Trim().ToUpper() == key)
             .Select(x => x.COD_ARTICULO).FirstOrDefaultAsync(ct);
         var articuloKey = string.IsNullOrWhiteSpace(codigoPorBarra) ? key : Normalizar(codigoPorBarra);
         var articulo = await _context.INV_ARTICULOs.AsNoTracking()
@@ -726,7 +726,7 @@ END;";
 
     private CodigoInterpretadoResult InterpretarCodigoEscaneado(string? codigo)
     {
-        var entrada = (codigo ?? "").Trim().Replace(',', '.');
+        var entrada = (codigo ?? "").Trim();
         if (entrada.Length == 0)
             return CodigoInterpretadoResult.Fallo("Debe escanear o digitar el artículo.");
         var delimitador = _configuration["TomaFisica:DELIMITADOR"]?.Trim();
@@ -751,9 +751,15 @@ END;";
     private static string? NormalizarModo(string? modo) => Normalizar(modo) is "1" or "2" or "3"
         ? Normalizar(modo) : null;
     private static string Normalizar(string? value) => (value ?? "").Trim().ToUpperInvariant();
-    private static bool TryParseCantidad(string? valor, out decimal cantidad) =>
-        decimal.TryParse((valor ?? "").Trim().Replace(',', '.'),
-            NumberStyles.Number | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out cantidad);
+    private static bool TryParseCantidad(string? valor, out decimal cantidad)
+    {
+        cantidad = 0;
+        var texto = (valor ?? "").Trim();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(texto, @"^[0-9]{1,10}([.,][0-9]{1,4})?$"))
+            return false;
+        return decimal.TryParse(texto.Replace(',', '.'), NumberStyles.AllowDecimalPoint,
+            CultureInfo.InvariantCulture, out cantidad);
+    }
 
     private sealed class TomaValidacionResult
     {

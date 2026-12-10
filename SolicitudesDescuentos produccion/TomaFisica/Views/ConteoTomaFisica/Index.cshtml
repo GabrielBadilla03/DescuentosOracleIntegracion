@@ -78,12 +78,18 @@
 
     <div class="card toma-card">
         <div class="card-body">
+            <label for="inputConsecutivoToma" class="campo-label">Consecutivo de toma física</label>
+            <div class="input-group mb-2">
+                <input id="inputConsecutivoToma" class="form-control" inputmode="numeric" maxlength="10"
+                       placeholder="Digite el consecutivo" autocomplete="off" />
+                <button id="btnBuscarToma" type="button" class="btn btn-outline-danger">Buscar toma</button>
+            </div>
             <label for="selectToma" class="campo-label">Toma física</label>
             <select id="selectToma" data-base-url="@Url.Content("~/")" class="form-select"><option value="">Cargando tomas...</option></select>
             <div id="mensajeToma" class="mensaje" role="status"></div>
-            <div class="d-flex flex-wrap gap-2 my-2">
+            @* Transferencia de contingencia: oculta en el uso normal; las APIs siguen activas. *@
+            <div id="transferenciaContingencia" class="d-flex flex-wrap gap-2 my-2 d-none-forzada">
                 <button id="btnPrepararOffline" type="button" hidden></button>
-                <span class="small text-muted w-100">La web mantiene sus conteos. También puede descargar una preparación JSON o sincronizar archivos de la aplicación local.</span>
             </div>
             <div id="infoToma" class="info-grid d-none-forzada">
                 <div class="info-item"><div class="info-label">Secuencia</div><div id="infoSecuencia" class="info-value"></div></div>
@@ -180,6 +186,9 @@
     const token = document.querySelector('#formToken input[name="__RequestVerificationToken"]')?.value ?? '';
     const $ = id => document.getElementById(id);
     const selectToma = $('selectToma'), localiza = $('localiza'), codigo = $('codigo');
+    const inputConsecutivo = $('inputConsecutivoToma'), btnBuscarToma = $('btnBuscarToma');
+    if (new URLSearchParams(location.search).get('transferencia') === '1')
+        $('transferenciaContingencia').classList.remove('d-none-forzada');
     const cantidad = $('cantidad'), origen = $('origen'), batch = $('batch');
     const mensajeCaptura = $('mensajeCaptura'), mensajeLocaliza = $('mensajeLocaliza');
     const mensajeConsulta = $('mensajeConsulta'), mensajeToma = $('mensajeToma');
@@ -272,10 +281,11 @@
         for (const [k,v] of Object.entries(obj)) qs.append(k, v ?? '');
         return qs.toString();
     }
-    async function cargarListaTomas() {
+    async function cargarListaTomas(consecutivo = '') {
         limpiarToma();
         const v = versionToma;
         selectToma.disabled = true;
+        btnBuscarToma.disabled = true;
         selectToma.innerHTML = '<option value="">Cargando tomas...</option>';
         mensaje(mensajeToma, '');
         try {
@@ -290,17 +300,33 @@
                 opt.textContent = `${toma.secuencia} | ${toma.codBodega ?? ''}${toma.desBodega ? ' - '+toma.desBodega : ''} | Tipo ${toma.tipo ?? ''}`;
                 selectToma.appendChild(opt);
             }
-            if (!(data.tomas ?? []).length) mensaje(mensajeToma, data.mensaje ?? `No hay tomas para ${nombreModo()}.`, 'info');
+            if (consecutivo) {
+                const coincidencia = [...selectToma.options].find(o => o.value === consecutivo);
+                if (!coincidencia) {
+                    mensaje(mensajeToma, `La toma ${consecutivo} no está disponible para ${nombreModo()}.`, 'error');
+                    return;
+                }
+                selectToma.value = coincidencia.value;
+                await cargarToma();
+            } else if (!(data.tomas ?? []).length) {
+                mensaje(mensajeToma, data.mensaje ?? `No hay tomas para ${nombreModo()}.`, 'info');
+            }
         } catch(error) {
             if (v !== versionToma) return;
             selectToma.innerHTML = '<option value="">Sin tomas</option>';
             mensaje(mensajeToma, error.message, 'error');
-        } finally { if (v === versionToma) selectToma.disabled = false; }
+        } finally {
+            if (v === versionToma) { selectToma.disabled = false; btnBuscarToma.disabled = false; }
+        }
     }
     async function cargarToma() {
         const seleccionado = parseInt(selectToma.value,10);
         limpiarToma();
-        if (!Number.isFinite(seleccionado) || seleccionado <= 0) return;
+        selectToma.disabled = true; btnBuscarToma.disabled = true;
+        inputConsecutivo.value = Number.isFinite(seleccionado) && seleccionado > 0 ? String(seleccionado) : '';
+        if (!Number.isFinite(seleccionado) || seleccionado <= 0) {
+            selectToma.disabled = false; btnBuscarToma.disabled = false; return;
+        }
         secuencia = seleccionado;
         const v = versionToma;
         mensaje(mensajeToma, 'Cargando toma...', 'info');
@@ -319,12 +345,23 @@
             $('infoToma').classList.remove('d-none-forzada');
             $('cardCaptura').classList.remove('d-none-forzada');
             mensaje(mensajeToma, `${nombreModo()} listo. Registros visibles: ${t.detallesVisibles ?? 0}.`, 'ok');
-            localiza.focus();
+            if ($('panelConsultar').classList.contains('d-none-forzada')) localiza.focus();
+            else await consultarConteos();
         } catch(error) {
             if (v !== versionToma) return;
             limpiarToma(); selectToma.value = '';
             mensaje(mensajeToma, error.message, 'error');
+        } finally {
+            if (v === versionToma || secuencia === 0) { selectToma.disabled = false; btnBuscarToma.disabled = false; }
         }
+    }
+    async function buscarConsecutivo() {
+        const entrada = inputConsecutivo.value.trim();
+        const n = Number(entrada);
+        if (!/^\d{1,10}$/.test(entrada) || !Number.isSafeInteger(n) || n <= 0 || n > 2147483647) {
+            mensaje(mensajeToma, 'Digite un consecutivo válido.', 'error'); return;
+        }
+        await cargarListaTomas(String(n));
     }
     // Solo formato local. No se consulta INV_LOC al digitar ni al escanear.
     async function validarLocalizacion(enfocarArticulo = false) {
@@ -440,8 +477,8 @@
             localiza.focus(); return;
         }
         if (!articuloResuelto && !(await resolverArticulo())) return;
-        if (!cantidad.value.trim()) {
-            mensaje(mensajeCaptura, 'Digite la cantidad.', 'error'); cantidad.focus(); return;
+        if (!/^[0-9]{1,10}(?:[.,][0-9]{1,4})?$/.test(cantidad.value.trim())) {
+            mensaje(mensajeCaptura, 'Ingrese una cantidad válida (0 o más, máximo 4 decimales).', 'error'); cantidad.focus(); return;
         }
         if (modo === '1' && !origen.value.trim()) {
             mensaje(mensajeCaptura, 'El origen es obligatorio en Conteo 1.', 'error'); origen.focus(); return;
@@ -632,7 +669,10 @@
         $('panelConsultar').classList.toggle('d-none-forzada', capturar);
         $('btnCapturar').classList.toggle('activo', capturar);
         $('btnConsultar').classList.toggle('activo', !capturar);
-        if (secuencia) (capturar ? localiza : consultaLocaliza).focus();
+        if (secuencia) {
+            if (capturar) localiza.focus();
+            else { consultaLocaliza.focus(); void consultarConteos(); }
+        }
     }
 
     for (const boton of botonesModo) {
@@ -644,12 +684,17 @@
             $('contadorGuardados').textContent = 'Guardados: 0';
             $('ultimosLista').innerHTML = '';
             $('ultimosContenedor').classList.add('d-none-forzada');
-            await cargarListaTomas();
+            const anterior = inputConsecutivo.value.trim();
+            await cargarListaTomas(/^\d+$/.test(anterior) ? String(Number(anterior)) : '');
         });
     }
     $('btnCapturar').addEventListener('click', () => mostrarVentana('capturar'));
     $('btnConsultar').addEventListener('click', () => mostrarVentana('consultar'));
     selectToma.addEventListener('change', cargarToma);
+    btnBuscarToma.addEventListener('click', () => { if (!guardando) void buscarConsecutivo(); });
+    inputConsecutivo.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); if (!btnBuscarToma.disabled && !guardando) void buscarConsecutivo(); }
+    });
     $('btnGuardar').addEventListener('click', guardarConteo);
     cantidad.addEventListener('change', programarAutoGuardado);
     origen.addEventListener('change', programarAutoGuardado);

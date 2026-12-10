@@ -82,12 +82,12 @@ public partial class ConteoTomaFisicaController
             .Where(x => x.SECUENCIA == secuencia && x.COD_LOTE == LotePredeterminado &&
                 x.LOCALIZA != null && x.LOCALIZA.Trim() != LotePredeterminado)
             .Select(x => new { x.LOCALIZA, x.COD_ARTICULO, x.CONTEO1, x.CONTEO2, x.CONTEO3,
-                x.ORIGEN, x.BATCH }).ToListAsync(cancellationToken);
+                x.ORIGEN, x.BATCH, x.FECHALOTE }).ToListAsync(cancellationToken);
         var detalles = detalleDb.Select(x => new {
             localiza = Normalizar(x.LOCALIZA),
             articulo = Normalizar(x.COD_ARTICULO),
             conteo1 = x.CONTEO1, conteo2 = x.CONTEO2, conteo3 = x.CONTEO3,
-            origen = x.ORIGEN, batch = Normalizar(x.BATCH)
+            origen = x.ORIGEN, batch = Normalizar(x.BATCH), fechaLote = x.FECHALOTE
         }).ToList();
 
         // PRDBATCH es el catálogo de batch/artículo y contiene la fecha.
