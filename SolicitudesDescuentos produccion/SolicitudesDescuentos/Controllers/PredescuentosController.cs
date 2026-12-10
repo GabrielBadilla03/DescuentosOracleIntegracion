@@ -2265,6 +2265,8 @@ namespace SolicitudesDescuentos.Controllers
                     ModelState.AddModelError(nameof(model.FECHAFIN), "Fecha fin es obligatoria para descuento promocional.");
                     tieneErrores = true;
                 }
+                if (model.FECHAFIN.HasValue)
+                    model.FECHAFIN = model.FECHAFIN.Value.Date.AddHours(23);
                 if (model.FECHAINICIO > model.FECHAFIN)
                 {
                     ModelState.AddModelError(nameof(model.FECHAFIN), "Fecha fin debe ser mayor o igual a fecha inicio.");
@@ -2614,6 +2616,8 @@ namespace SolicitudesDescuentos.Controllers
                 tieneErrores = true;
             }
 
+            if (model.FECHAFIN.HasValue)
+                model.FECHAFIN = model.FECHAFIN.Value.Date.AddHours(23);
             if (model.FECHAINICIO > model.FECHAFIN)
             {
                 ModelState.AddModelError(nameof(model.FECHAFIN), "Fecha fin debe ser mayor o igual a fecha inicio.");
@@ -2979,7 +2983,7 @@ namespace SolicitudesDescuentos.Controllers
 
             // ✅ FECHAS de la solicitud a replicar en todos los registros master
             DateTime? fechaInicioMaster = solicitud.FECHAINICIO ?? solicitud.FECHA_APLICACION; // <- si no querés fallback, pon: solicitud.FECHAINICIO
-            DateTime? fechaFinMaster = solicitud.FECHAFIN;
+            DateTime? fechaFinMaster = solicitud.FECHAFIN?.Date.AddHours(23);
 
             static string T(string? s) => (s ?? "").Trim();
 
@@ -3571,7 +3575,7 @@ namespace SolicitudesDescuentos.Controllers
             else
             {
                 var start = pre.FECHAINICIO ?? pre.FECHASOLICITUD;
-                var end = pre.FECHAFIN;
+                var end = pre.FECHAFIN?.Date.AddHours(23);
                 return (start, end);
             }
         }
@@ -3592,7 +3596,7 @@ namespace SolicitudesDescuentos.Controllers
             else
             {
                 var start = pre.FECHAINICIO ?? pre.FECHASOLICITUD;
-                var end = pre.FECHAFIN;
+                var end = pre.FECHAFIN?.Date.AddHours(23);
                 return (start, end);
             }
         }

@@ -198,7 +198,7 @@ public class ArchivosDescuentosService : IArchivosDescuentosService
 
         // ✅ FECHAS de la solicitud a replicar en todos los registros master
         DateTime? fechaInicioMaster = solicitud.FECHAINICIO ?? solicitud.FECHA_APLICACION; // <- si no querés fallback, pon: solicitud.FECHAINICIO
-        DateTime? fechaFinMaster = solicitud.FECHAFIN;
+        DateTime? fechaFinMaster = solicitud.FECHAFIN?.Date.AddHours(23);
 
         static string T(string? s) => (s ?? "").Trim();
 
@@ -746,12 +746,13 @@ public class ArchivosDescuentosService : IArchivosDescuentosService
 
     // Compatible con modelos donde FECHASOLICITUD sea DateTime o DateTime?.
     // El resultado se normaliza a DateTime? para poder validarlo y formatearlo igual.
+    // Los vencimientos se generan a las 23:00:00 del día correspondiente.
     private static DateTime? CalcularFechaFinPricingTerm(DateTime fechaSolicitud)
-        => fechaSolicitud.AddYears(5);
+        => fechaSolicitud.AddYears(5).Date.AddHours(23);
 
     private static DateTime? CalcularFechaFinPricingTerm(DateTime? fechaSolicitud)
         => fechaSolicitud.HasValue
-            ? fechaSolicitud.Value.AddYears(5)
+            ? fechaSolicitud.Value.AddYears(5).Date.AddHours(23)
             : null;
 
     private static string SafeFileToken(string? raw)
@@ -1072,7 +1073,7 @@ public class ArchivosDescuentosService : IArchivosDescuentosService
 
         var bucketName = RuleBucket(tipo);
         var esReversa = forzarVencimientoDiaAnterior;
-        var fechaFinReversa = DateTime.Today.AddSeconds(-1);
+        var fechaFinReversa = DateTime.Today.AddDays(-1).AddHours(23);
 
         if (pares == null || pares.Count == 0)
             return ArchivoProcesoResult.Fallo("No hay solicitudes seleccionadas.");
@@ -1171,12 +1172,12 @@ public class ArchivosDescuentosService : IArchivosDescuentosService
             DateTime? end;
             if (forzarVencimientoDiaAnterior)
             {
-                end = DateTime.Today.AddSeconds(-1);
+                end = fechaFinReversa;
             }
             else if (tipo == "promocional")
             {
                 // PROMOCION: utiliza la fecha fin definida en la solicitud.
-                end = h.FECHAFIN;
+                end = h.FECHAFIN?.Date.AddHours(23);
             }
             else
             {
@@ -2357,7 +2358,7 @@ public class ArchivosDescuentosService : IArchivosDescuentosService
         var esNuevo = Eq(estadoHeader, "NUEVO");
 
         var hoy = DateTime.Today;
-        var fechaFinNoPromo = hoy.AddSeconds(-1);
+        var fechaFinNoPromo = hoy.AddDays(-1).AddHours(23);
 
         var fallbackUom = await _OracleContext.INV_ARTICULOs
             .AsNoTracking()
@@ -2383,7 +2384,7 @@ public class ArchivosDescuentosService : IArchivosDescuentosService
 
         // ACTIVO = desactivar: solo toma descuentos vigentes.
         // INACTIVO = reactivar: conserva los datos guardados.
-        // NUEVO = crear: conserva exactamente las fechas de ART_DET_NO_PROMO.
+        // NUEVO = crear: conserva los días de ART_DET_NO_PROMO; END_DATE se exporta a las 23:00.
         if (!esReactivacion && !esNuevo)
         {
             detallesQuery = detallesQuery.Where(d =>
@@ -2404,7 +2405,7 @@ public class ArchivosDescuentosService : IArchivosDescuentosService
                 Valor = d.DISCOUNT_PRICE,
                 Start = (DateTime?)d.START_DATE,
                 End = esNuevo || esReactivacion
-                    ? (DateTime?)d.END_DATE
+                    ? d.END_DATE?.Date.AddHours(23)
                     : (DateTime?)fechaFinNoPromo,
                 Bucket = RuleBucketFromRule(d.RULE_DISCOUNT_NAME)
             })
