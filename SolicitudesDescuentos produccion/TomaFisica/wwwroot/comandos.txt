@@ -16,4 +16,5 @@ Scaffold-DbContext "User Id=TOMAFIS;Password=TOMAFIS;Data Source=192.168.179.11:
 
 dotnet publish .\TomaFisica.csproj -c Release -f net6.0 -r win-x64 --self-contained true /p:PublishSingleFile=false -o "C:\Servicios\TomaFis_Publicado"
 
-dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o "C:\Servicios\TomaFis_Publicado_local"
+
+dotnet publish .\TomaFisica.Local\TomaFisica.Local.csproj -c Release -f net6.0 -r win-x64 --self-contained true /p:PublishSingleFile=true -o "C:\Servicios\TomaFis_Publicado_local"
