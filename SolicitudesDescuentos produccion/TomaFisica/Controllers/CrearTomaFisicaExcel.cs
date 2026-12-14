@@ -97,10 +97,17 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
                         if (n < 0 || n != Math.Truncate(n) || n > 999999999999999d)
                             throw new InvalidDataException($"{referencia}: código numérico inválido; guárdelo como texto.");
                         texto = n.ToString("0", CultureInfo.InvariantCulture);
+                        // Si Excel aplica un formato numérico con ceros iniciales,
+                        // conservarlos para intentar primero la coincidencia exacta.
+                        var formato = c.GetFormattedString(CultureInfo.InvariantCulture);
+                        if (formato.Length <= 25 && formato.Length > texto.Length &&
+                            formato.All(ch => ch >= '0' && ch <= '9') &&
+                            CodigoExcel(formato) == CodigoExcel(texto))
+                            texto = formato;
                     }
                     else if (c.DataType == XLDataType.Text) texto = c.GetString();
                     else throw new InvalidDataException($"{referencia}: código vacío o inválido.");
-                    var codigo = CodigoExcel(texto);
+                    var codigo = Normalizar(texto);
                     if (codigo.Length == 0 || codigo.Length > 25 || codigo.Any(char.IsControl))
                         throw new InvalidDataException($"{referencia}: código inválido.");
                     decimal cantidad;
@@ -179,21 +186,71 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
             // La verificación puede importarse antes de completar los conteos físicos.
             // AplicarToma vuelve a validar las etapas requeridas bajo el bloqueo.
 
+            // Consultar ambas tablas una vez. No ejecutar un SELECT por fila.
+            // Primero probar el código tal como viene del Excel (ceros incluidos);
+            // solo si no hay coincidencia, buscar quitando los ceros iniciales.
             var catalogo = (await CatalogoExcelAsync(cancellationToken))
-                .GroupBy(x => CodigoExcel(x.Codigo)).ToDictionary(g => g.Key, g => g.ToList());
+                .Where(x => x.Codigo.Length > 0)
+                .GroupBy(x => x.Codigo).ToDictionary(g => g.Key, g => g.ToList());
+            var cia = Normalizar(toma.COD_CIA);
+            var codigosDb = await _context.INV_ARTIC_CODBARs.AsNoTracking()
+                .Where(x => x.COD_CIA != null && x.COD_CIA.Trim() == cia)
+                .Select(x => new { x.COD_BARRAS, x.COD_ARTICULO })
+                .ToListAsync(cancellationToken);
+            var articulosExactos = catalogo.Keys.ToLookup(x => x, x => x);
+            var articulosSinCeros = catalogo.Keys.ToLookup(CodigoExcel, x => x);
+            var barras = codigosDb.Select(x => new {
+                Codigo = Normalizar(x.COD_BARRAS), Articulo = Normalizar(x.COD_ARTICULO)
+            }).Where(x => x.Codigo.Length > 0).ToList();
+            var barrasExactas = barras.ToLookup(x => x.Codigo, x => x.Articulo);
+            var barrasSinCeros = barras.ToLookup(x => CodigoExcel(x.Codigo), x => x.Articulo);
+
             var resueltos = new List<(ArticuloExcel Articulo,decimal Cantidad)>();
+            var referencias = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             var errores = new List<string>();
+            var encontradosPorBarras = 0;
             foreach (var fila in filas)
             {
-                if (!catalogo.TryGetValue(fila.Codigo,out var candidatos) || candidatos.Count != 1)
+                cancellationToken.ThrowIfCancellationRequested();
+                var directos = articulosExactos[fila.Codigo].ToArray();
+                var alternos = barrasExactas[fila.Codigo].ToArray();
+                if (directos.Length == 0 && alternos.Length == 0)
                 {
-                    errores.Add($"{fila.Codigo}: {(candidatos == null ? "no existe en INV_ARTICULO" : "código ambiguo tras quitar ceros")} ({fila.Referencia})");
+                    var sinCeros = CodigoExcel(fila.Codigo);
+                    directos = articulosSinCeros[sinCeros].ToArray();
+                    alternos = barrasSinCeros[sinCeros].ToArray();
+                }
+                // Si ambos catálogos apuntan a artículos distintos, no adivinar.
+                var candidatos = directos.Concat(alternos).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                if (candidatos.Length == 0)
+                {
+                    errores.Add($"{fila.Codigo}: no existe en INV_ARTICULO ni INV_ARTIC_CODBAR ({fila.Referencia})");
                     continue;
                 }
-                resueltos.Add((candidatos[0],fila.Cantidad));
+                if (candidatos.Length != 1)
+                {
+                    errores.Add($"{fila.Codigo}: código ambiguo; coincide con {string.Join(", ", candidatos.Take(10))} ({fila.Referencia})");
+                    continue;
+                }
+                if (!catalogo.TryGetValue(candidatos[0], out var articulos) || articulos.Count != 1)
+                {
+                    errores.Add($"{fila.Codigo}: artículo asociado {candidatos[0]} inexistente o ambiguo en INV_ARTICULO ({fila.Referencia})");
+                    continue;
+                }
+                var articulo = articulos[0];
+                // Dos códigos diferentes (artículo y barra, o dos barras) pueden
+                // identificar la misma fila de CONTEO3. Conservar el rechazo de duplicados.
+                if (referencias.TryGetValue(articulo.Codigo, out var anterior))
+                {
+                    errores.Add($"{fila.Codigo}: artículo {articulo.Codigo} repetido ({anterior}; {fila.Referencia}). No se suman automáticamente.");
+                    continue;
+                }
+                referencias.Add(articulo.Codigo, $"{fila.Codigo} en {fila.Referencia}");
+                if (directos.Length == 0) encontradosPorBarras++;
+                resueltos.Add((articulo,fila.Cantidad));
             }
             if (errores.Count > 0)
-                return BadRequest(new { ok = false, mensaje = $"Se encontraron {errores.Count} códigos sin correspondencia única. No se guardó ninguna cantidad.",
+                return BadRequest(new { ok = false, mensaje = $"Se encontraron {errores.Count} filas inválidas tras buscar artículos y códigos de barras. Se identificaron {resueltos.Count} artículos válidos ({encontradosPorBarras} por código de barras). No se guardó ninguna cantidad.",
                     detalle = string.Join(" | ",errores.Take(25)), errores });
 
             var detalles = await _context.INV_DETTOMAFIs.Where(x =>
@@ -229,8 +286,8 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
             await _context.SaveChangesAsync(cancellationToken);
             var resumen = await ObtenerResumenConteosAsync(toma,cancellationToken);
             await tx.CommitAsync(cancellationToken);
-            return Json(new { ok = true, mensaje = $"Verificación guardada: {resueltos.Count} artículos.",
-                toma = CrearRespuestaConsulta(toma,validacion.Bodega!,resumen) });
+            return Json(new { ok = true, mensaje = $"Verificación guardada: {resueltos.Count} artículos ({encontradosPorBarras} identificados por código de barras).",
+                encontradosPorBarras, toma = CrearRespuestaConsulta(toma,validacion.Bodega!,resumen) });
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception e)
