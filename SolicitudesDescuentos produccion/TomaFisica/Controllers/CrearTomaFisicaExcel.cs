@@ -176,9 +176,8 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
             if (Normalizar(toma.ESTADO) != "L" || !RequiereVerificacionExcel(tipo))
                 return BadRequest(new { ok = false, mensaje = "La toma ya no permite cargar la verificación." });
 
-            var resumen = await ObtenerResumenConteosAsync(toma,cancellationToken);
-            if (!resumen.Conteo1Completo || (tipo == "3" && !resumen.Conteo2Completo))
-                return BadRequest(new { ok = false, mensaje = "Complete y sincronice los conteos requeridos antes de cargar la verificación." });
+            // La verificación puede importarse antes de completar los conteos físicos.
+            // AplicarToma vuelve a validar las etapas requeridas bajo el bloqueo.
 
             var catalogo = (await CatalogoExcelAsync(cancellationToken))
                 .GroupBy(x => CodigoExcel(x.Codigo)).ToDictionary(g => g.Key, g => g.ToList());
@@ -228,7 +227,7 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
                 detalle.CONTEO3 = cantidad;
             }
             await _context.SaveChangesAsync(cancellationToken);
-            resumen = await ObtenerResumenConteosAsync(toma,cancellationToken);
+            var resumen = await ObtenerResumenConteosAsync(toma,cancellationToken);
             await tx.CommitAsync(cancellationToken);
             return Json(new { ok = true, mensaje = $"Verificación guardada: {resueltos.Count} artículos.",
                 toma = CrearRespuestaConsulta(toma,validacion.Bodega!,resumen) });

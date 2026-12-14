@@ -459,15 +459,19 @@
 
                 <div id="panelVerificacionExcel" class="border rounded p-3 mt-3 d-none-forzada">
                     <div class="fw-bold">Verificación por Excel (Conteo 3)</div>
-                    <p class="small text-muted mb-2">Cargue el inventario de la bodega: CODIGO y EXISTENCIA o CANTIDAD. Se quitan los ceros iniciales y se redondea a un decimal. No se modifica Conteo 1 ni Conteo 2.</p>
+                    <p class="small text-muted mb-2">Cargue el inventario de la bodega: CODIGO y EXISTENCIA o CANTIDAD. Se quitan los ceros iniciales y se redondea a un decimal. No se modifica Conteo 1 ni Conteo 2. Puede cargar la verificación aunque existan conteos pendientes; para aplicar deberá completar las etapas requeridas.</p>
                     <label for="archivoVerificacion" class="dato-auto-label">Archivo(s) .xlsx de esta toma</label>
                     <input id="archivoVerificacion" class="form-control" type="file" accept=".xlsx" multiple />
                     <div class="form-check mt-2">
                         <input id="reemplazarVerificacion" type="checkbox" class="form-check-input" />
                         <label for="reemplazarVerificacion" class="form-check-label small">Confirmo reemplazar toda la verificación anterior (si existe).</label>
                     </div>
-                    <button id="btnCargarVerificacion" type="button" class="btn btn-danger mt-2">Cargar verificación</button>
-                    <div id="mensajeVerificacion" class="mensaje" role="status"></div>
+                    <button id="btnCargarVerificacion" type="button" class="btn btn-danger mt-2" disabled>Cargar verificación</button>
+                    <div id="progresoVerificacion" class="d-none-forzada mt-2 align-items-center gap-2" role="status" aria-live="polite">
+                        <span class="spinner-border spinner-border-sm text-danger" aria-hidden="true"></span>
+                        <span>Procesando Excel y guardando en Oracle…</span>
+                    </div>
+                    <div id="mensajeVerificacion" class="mensaje" role="status" aria-live="polite"></div>
                 </div>
                 <div class="border rounded p-3 mt-3">
                     <div class="fw-bold mb-2">Exportar conteos a Excel</div>
@@ -791,8 +795,7 @@
         ultimaToma = toma;
         const panelExcel=porId('panelVerificacionExcel');
         panelExcel.classList.toggle('d-none-forzada',toma.requiereVerificacion!==true || toma.estado==='A');
-        porId('btnCargarVerificacion').disabled=cargandoExcel || aplicando || toma.estado!=='L' || !toma.conteo1Completo ||
-            (toma.requiereConteo2 && !toma.conteo2Completo);
+        actualizarBotonVerificacion();
         porId('etapaExportar').querySelector('[value="2"]').disabled=!toma.requiereConteo2;
         porId('etapaExportar').querySelector('[value="3"]').disabled=!toma.requiereVerificacion || !toma.verificacionCargada;
         if (porId('etapaExportar').selectedOptions[0]?.disabled) porId('etapaExportar').value='1';
@@ -860,6 +863,7 @@
         secuenciaConsulta=0;
         porId('archivoVerificacion').value='';
         porId('reemplazarVerificacion').checked=false;
+        actualizarBotonVerificacion();
         mostrarMensaje(porId('mensajeVerificacion'),'');
         porId('filasDiferencias').replaceChildren();
 
@@ -928,8 +932,22 @@
             if(version===versionDiferencias) mostrarMensaje(aviso,e.message,'error');
         }
     }
+    function actualizarBotonVerificacion() {
+        porId('btnCargarVerificacion').disabled = cargandoExcel || aplicando ||
+            !secuenciaConsulta || ultimaToma?.estado !== 'L' ||
+            ultimaToma?.requiereVerificacion !== true || !porId('archivoVerificacion').files.length;
+    }
+    porId('archivoVerificacion').addEventListener('change', () => {
+        actualizarBotonVerificacion();
+        const archivos = Array.from(porId('archivoVerificacion').files);
+        mostrarMensaje(porId('mensajeVerificacion'), archivos.length
+            ? archivos.length+' archivo(s) seleccionado(s). Presione Cargar verificación para guardar los valores.'
+            : '', 'info');
+    });
+
     async function cargarVerificacion() {
-        if(cargandoExcel||aplicando||!secuenciaConsulta||!ultimaToma) return;
+        if(cargandoExcel||aplicando||!secuenciaConsulta||!ultimaToma ||
+            ultimaToma.estado!=='L'||ultimaToma.requiereVerificacion!==true) return;
         const secuencia=secuenciaConsulta;
         const archivos=porId('archivoVerificacion').files;
         const reemplazar=porId('reemplazarVerificacion').checked;
@@ -941,13 +959,22 @@
         body.append('__RequestVerificationToken',token);body.append('secuencia',String(secuencia));
         body.append('reemplazar',String(reemplazar));
         for(const archivo of archivos) body.append('archivos',archivo);
-        cargandoExcel=true;porId('btnCargarVerificacion').disabled=true;
+        cargandoExcel=true;actualizarBotonVerificacion();
+        porId('btnCargarVerificacion').textContent='Cargando verificación…';
+        porId('progresoVerificacion').classList.remove('d-none-forzada');
+        porId('progresoVerificacion').classList.add('d-flex');
+        porId('archivoVerificacion').disabled=true;
+        porId('reemplazarVerificacion').disabled=true;
         btnAplicarToma.disabled=true;selectConsulta.disabled=true;
         mostrarMensaje(aviso,'Validando y guardando Excel...','info');
         try {
             const response=await fetch(urlVerificacion,{method:'POST',body,headers:{Accept:'application/json'}});
             const data=await leerJson(response);
-            if(!response.ok||data?.ok!==true) throw new Error(errorServidor(data,'No se pudo importar la verificación.'));
+            if(!response.ok||data?.ok!==true) {
+                const error=errorServidor(data,'No se pudo importar la verificación.');
+                const detalle=Array.isArray(data?.errores)?data.errores.slice(0,25).join(' | '):'';
+                throw new Error(detalle&&!error.includes(detalle)?error+' '+detalle:error);
+            }
             if(secuencia!==secuenciaConsulta)return;
             porId('archivoVerificacion').value='';porId('reemplazarVerificacion').checked=false;
             renderizarDetalle(data.toma);
@@ -956,9 +983,14 @@
             if(secuencia===secuenciaConsulta) mostrarMensaje(aviso,e.message,'error');
         } finally {
             cargandoExcel=false;selectConsulta.disabled=false;
+            porId('btnCargarVerificacion').textContent='Cargar verificación';
+            porId('progresoVerificacion').classList.add('d-none-forzada');
+            porId('progresoVerificacion').classList.remove('d-flex');
+            porId('archivoVerificacion').disabled=false;
+            porId('reemplazarVerificacion').disabled=false;
+            actualizarBotonVerificacion();
             if(ultimaToma&&secuenciaConsulta===secuencia){
-                porId('btnCargarVerificacion').disabled=ultimaToma.estado!=='L'||!ultimaToma.conteo1Completo||
-                    (ultimaToma.requiereConteo2&&!ultimaToma.conteo2Completo);
+                actualizarBotonVerificacion();
                 btnAplicarToma.disabled=ultimaToma.puedeAplicar!==true;
             }
         }
@@ -1019,8 +1051,7 @@
             btnAplicarToma.textContent = 'Aplicar toma física';
             if(ultimaToma) {
                 btnAplicarToma.disabled=ultimaToma.puedeAplicar!==true;
-                porId('btnCargarVerificacion').disabled=ultimaToma.estado!=='L'||!ultimaToma.conteo1Completo||
-                    (ultimaToma.requiereConteo2&&!ultimaToma.conteo2Completo);
+                actualizarBotonVerificacion();
             }
         }
     }
