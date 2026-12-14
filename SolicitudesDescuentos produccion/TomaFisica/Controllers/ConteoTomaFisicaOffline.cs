@@ -52,7 +52,7 @@ public partial class ConteoTomaFisicaController
             codigo = Normalizar(x.COD_ARTICULO),
             descripcion = (x.DESCRIPCION ?? "").Trim(),
             medida = (x.MEDIDA ?? "").Trim(),
-            requiereBatch = RequiereValidacionBatch(x.TIPOINVENTARIO, x.REQUIEREBATCH)
+            requiereBatch = false
         }).Where(x => x.codigo.Length > 0).ToList();
 
         var codigosDb = await _context.INV_ARTIC_CODBARs.AsNoTracking()
@@ -93,7 +93,8 @@ public partial class ConteoTomaFisicaController
         // PRDBATCH es el catálogo de batch/artículo y contiene la fecha.
         // Evita depender de PNORDENES, que no está disponible en esta instancia.
         var batches = new List<object>();
-        if (articulos.Any(x => x.requiereBatch))
+        // Descargar fechas conocidas también para artículos con batch opcional.
+        if (articulos.Count > 0)
         {
             await _context.Database.OpenConnectionAsync(cancellationToken);
             try
@@ -198,7 +199,7 @@ GROUP BY TRIM(R.BATCH), TRIM(R.ARTICULO)";
                 bloqueo.BindByName = true;
                 bloqueo.Transaction = (OracleTransaction)transaccion.GetDbTransaction();
                 bloqueo.CommandText = @"SELECT ESTADO, TIPO FROM TOMAFIS.INV_TOMAFIS
-WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE";
+WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
                 bloqueo.Parameters.Add("secuencia", OracleDbType.Int32).Value = operacion.Secuencia;
                 bloqueo.Parameters.Add("cia", OracleDbType.Varchar2).Value = cia;
                 await using var lector = await bloqueo.ExecuteReaderAsync(cancellationToken);
@@ -254,25 +255,7 @@ WHERE ID_OPERACION = :id";
             if (articulo == null || articulo.CodigoNormalizado != codigo)
                 return Conflict(new { ok = false, mensaje = "El artículo dejó de existir o cambió. Revisión necesaria." });
 
-            // Bloquear también la fila del detalle ANTES de leerla. Si otra
-            // ventana está guardando ese mismo conteo, Oracle espera su COMMIT
-            // y después esta transacción verifica el valor definitivo.
-            // Cuando la fila aún no existe, la PK evita inserciones duplicadas.
-            await using (var bloqueoDetalle =
-                (OracleCommand)_context.Database.GetDbConnection().CreateCommand())
-            {
-                bloqueoDetalle.BindByName = true;
-                bloqueoDetalle.Transaction = (OracleTransaction)transaccion.GetDbTransaction();
-                bloqueoDetalle.CommandText = @"SELECT COD_ARTICULO FROM TOMAFIS.INV_DETTOMAFIS
-WHERE SECUENCIA = :secuencia AND COD_LOTE = :lote
-  AND UPPER(TRIM(LOCALIZA)) = :localiza
-  AND UPPER(TRIM(COD_ARTICULO)) = :articulo FOR UPDATE";
-                bloqueoDetalle.Parameters.Add("secuencia", OracleDbType.Int32).Value = operacion.Secuencia;
-                bloqueoDetalle.Parameters.Add("lote", OracleDbType.Varchar2).Value = LotePredeterminado;
-                bloqueoDetalle.Parameters.Add("localiza", OracleDbType.Varchar2).Value = localiza;
-                bloqueoDetalle.Parameters.Add("articulo", OracleDbType.Varchar2).Value = codigo;
-                await bloqueoDetalle.ExecuteScalarAsync(cancellationToken);
-            }
+            await BloquearDetalleAsync(operacion.Secuencia, localiza, codigo, cancellationToken);
 
             var detalle = await _context.INV_DETTOMAFIs.FirstOrDefaultAsync(x =>
                 x.SECUENCIA == operacion.Secuencia && x.COD_LOTE == LotePredeterminado &&
@@ -288,7 +271,8 @@ WHERE SECUENCIA = :secuencia AND COD_LOTE = :lote
                 "1" => detalle?.CONTEO1, "2" => detalle?.CONTEO2, _ => detalle?.CONTEO3
             };
             if (actual.HasValue)
-                return Conflict(new { ok = false, mensaje = "Conflicto: ya existe conteo en Oracle para esta toma, localización, artículo y etapa. No se sobrescribió." });
+                return Conflict(new { ok = false, codigo = "CONTEO_EXISTENTE", cantidadRegistrada = actual,
+                    mensaje = "Ya existe un conteo confirmado para esta toma, localización, artículo y etapa. Se conserva el primero." });
 
             var origenKey = origenTexto;
             if (modo != "1" && origenKey.Length == 0)
@@ -301,11 +285,8 @@ WHERE SECUENCIA = :secuencia AND COD_LOTE = :lote
 
             var batchKey = batch;
             if (modo != "1" && batchKey.Length == 0) batchKey = Normalizar(detalle?.BATCH);
-            if (articulo.RequiereBatch && batchKey.Length == 0)
-                return BadRequest(new { ok = false, mensaje = "Este producto terminado requiere batch." });
-            var batchRes = articulo.RequiereBatch
-                ? await ResolverBatchAsync(batchKey, articulo.CodigoNormalizado, cancellationToken)
-                : BatchOpcional(batchKey);
+            var batchRes = await ResolverOCrearBatchAsync(batchKey, articulo.Codigo,
+                articulo.Descripcion, cancellationToken);
             if (!batchRes.Ok)
                 return Conflict(new { ok = false, mensaje = batchRes.Mensaje });
 
@@ -356,9 +337,17 @@ VALUES (:id, :usuario, :cia, :sucursal, :secuencia, :modo,
             }
             await transaccion.CommitAsync(cancellationToken);
             return Json(new { ok = true, repetido = false, mensaje = "Conteo sincronizado correctamente.",
-                secuencia = operacion.Secuencia, modo, localiza, codigoArticulo = codigo, cantidad });
+                secuencia = operacion.Secuencia, modo, localiza, codigoArticulo = codigo, cantidad,
+                batch = detalle.BATCH, fechaLote = detalle.FECHALOTE });
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (EsBloqueoTemporal(ex))
+        {
+            _context.ChangeTracker.Clear();
+            logger.LogWarning(ex, "Bloqueo temporal al sincronizar {IdOperacion} toma {Secuencia}", id, operacion.Secuencia);
+            return StatusCode(503, new { ok = false, codigo = "BLOQUEO_TEMPORAL",
+                mensaje = "Otra solicitud está guardando datos. Reintente con el mismo ID; el conteo no se confirmó." });
+        }
         catch (DbUpdateException ex) when (
             ex.GetBaseException() is OracleException oracle && oracle.Number == 1)
         {

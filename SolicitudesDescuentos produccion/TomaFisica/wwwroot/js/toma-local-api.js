@@ -122,6 +122,9 @@ $('prepararTomaIis').addEventListener('click',async()=>{
     finally {$('prepararTomaIis').disabled=false;}
 });
 $('sincronizarIis').addEventListener('click',async()=>{
+    if ($('sincronizarIis').disabled) return;
+    $('sincronizarIis').disabled=true;
+    try {
     const clave=$('preparacion').value;
     if (!clave) {aviso('Seleccione una toma preparada.',true);return;}
     const preparada=await DB.obtenerPreparacion(clave);
@@ -134,7 +137,6 @@ $('sincronizarIis').addEventListener('click',async()=>{
         .filter(x=>['pendiente','incierto','error'].includes(x.estado));
     if(!pendientes.length){aviso('No hay conteos pendientes de sincronizar.');return;}
     if(!confirm('¿Enviar '+pendientes.length+' conteos al servidor? Los existentes no serán sobrescritos.'))return;
-    $('sincronizarIis').disabled=true;
     let ok=0, conflictos=0, errores=0, inciertos=0;
     let detalleFallo = '';
     const informarEnvio = (texto, error = false) => {
@@ -193,6 +195,7 @@ $('sincronizarIis').addEventListener('click',async()=>{
               '\nLos conteos no confirmados siguen guardados localmente. Corrija el servidor y reintente.' : ''),
             conflictos+errores+inciertos>0);
     } catch(e) {informarEnvio('No se completó la sincronización: '+e.message,true);}
+    } catch(e) { aviso('No se pudo iniciar la sincronización: '+e.message,true); }
     finally {$('sincronizarIis').disabled=false;}
 });
 api('estado').then(x=>x.json()).then(x=>{if(x.ok&&x.usuario){setConectado(true,x.usuario);document.dispatchEvent(new CustomEvent('tomafisica:sesion-recuperada',{detail:{usuario:x.usuario}}));return listar();}})

@@ -196,7 +196,7 @@
     const consultaLocaliza = $('consultaLocaliza'), consultaCodigo = $('consultaCodigo');
     const botonesModo = [...document.querySelectorAll('[data-modo]')];
     let modo = '1', secuencia = 0, articuloResuelto = '', guardando = false, totalGuardados = 0;
-    let requiereBatch = false, temporizadorAutoGuardar = null;
+    let temporizadorAutoGuardar = null;
     let origenesDisponibles = [];
     let localizacionConfirmada = '', validacionEnCurso = null, numeroSolicitudLoc = 0;
     let versionToma = 0;
@@ -222,7 +222,6 @@
     function limpiarArticulo() {
         if (temporizadorAutoGuardar) clearTimeout(temporizadorAutoGuardar);
         temporizadorAutoGuardar = null;
-        requiereBatch = false;
         $('labelBatch').textContent = 'Batch (opcional)';
         batch.required = false;
         articuloResuelto = '';
@@ -423,12 +422,11 @@
             const meta = [];
             if (data.medida) meta.push(`Medida: ${data.medida}`);
             meta.push(data.existeDetalle ? 'Registro existente' : 'Nuevo registro');
-            requiereBatch = data.requiereBatch === true;
-            $('labelBatch').textContent = requiereBatch ? 'Batch (obligatorio)' : 'Batch (opcional)';
-            batch.required = requiereBatch;
-            meta.push(requiereBatch ? 'Requiere batch' : 'Batch opcional');
+            $('labelBatch').textContent = 'Batch (opcional)';
+            batch.required = false;
+            meta.push('Batch opcional');
             if (data.conteoActual !== null && data.conteoActual !== undefined)
-                meta.push(`Conteo actual: ${data.conteoActual}`);
+                throw new Error(`Ya existe un conteo confirmado (${data.conteoActual}). Se conserva el primero.`);
             if (data.desOrigen) meta.push(`Origen: ${data.desOrigen}`);
             $('metaArticulo').textContent = meta.join(' · ');
             cantidad.value = data.cantidadEscaneada ?? data.conteoActual ?? '';
@@ -463,7 +461,8 @@
         temporizadorAutoGuardar = null;
         if (!secuencia || !articuloResuelto || guardando || !cantidad.value.trim()) return;
         if (modo === '1' && !origen.value.trim()) return;
-        if (requiereBatch && !batch.value.trim()) return;
+        // Dejar tiempo para digitar un batch opcional. Vacío se confirma con Enter o Guardar.
+        if (!batch.value.trim()) return;
         const tomaActual = secuencia, modoActual = modo, articuloActual = articuloResuelto;
         temporizadorAutoGuardar = setTimeout(() => {
             temporizadorAutoGuardar = null;
@@ -489,8 +488,8 @@
         if (modo === '1' && !origen.value.trim()) {
             mensaje(mensajeCaptura, 'El origen es obligatorio en Conteo 1.', 'error'); origen.focus(); return;
         }
-        if (requiereBatch && !batch.value.trim()) {
-            mensaje(mensajeCaptura, 'Este artículo requiere batch.', 'error'); batch.focus(); return;
+        if (batch.value.trim().length > 30) {
+            mensaje(mensajeCaptura, 'El batch no puede superar 30 caracteres.', 'error'); batch.focus(); return;
         }
         if (temporizadorAutoGuardar) clearTimeout(temporizadorAutoGuardar);
         temporizadorAutoGuardar = null;
@@ -705,8 +704,6 @@
         if (e.key === 'Enter') { e.preventDefault(); if (!btnBuscarToma.disabled && !guardando) void buscarConsecutivo(); }
     });
     $('btnGuardar').addEventListener('click', guardarConteo);
-    cantidad.addEventListener('change', programarAutoGuardado);
-    origen.addEventListener('change', programarAutoGuardado);
     batch.addEventListener('change', programarAutoGuardado);
     batch.addEventListener('blur', programarAutoGuardado);
     $('btnBuscar').addEventListener('click', consultarConteos);
@@ -747,9 +744,13 @@
         if (event.key !== 'Enter') return;
         event.preventDefault(); await resolverArticulo();
     });
-    cantidad.addEventListener('keydown', async event => {
+    cantidad.addEventListener('keydown', event => {
         if (event.key !== 'Enter') return;
-        event.preventDefault(); await guardarConteo();
+        event.preventDefault(); origen.focus();
+    });
+    origen.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault(); batch.focus();
     });
     batch.addEventListener('keydown', async event => {
         if (event.key !== 'Enter') return;

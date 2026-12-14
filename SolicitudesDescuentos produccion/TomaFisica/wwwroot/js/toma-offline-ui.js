@@ -209,11 +209,7 @@
         if (modo === '1' && !origen) throw new Error('El origen es obligatorio para Conteo 1.');
         if (origen && !origenes.has(origen)) throw new Error('Origen no válido.');
         const batch = upper(batchEntrada);
-        const articulo = articulos.get(articuloKey);
-        if (articulo.requiereBatch && !batch) throw new Error('Este artículo requiere batch.');
         if (batch.length > 30) throw new Error('El batch no puede superar 30 caracteres.');
-        if (articulo.requiereBatch && !batches.has(batch+'|'+articuloKey))
-            throw new Error('El batch no existe para este artículo en PRDBATCH.');
         return {secuencia:snapshot.secuencia,modo,localiza,codigoArticulo:articuloKey,cantidad,origen,batch};
     }
     function crearEditorLocal(fila, contenedor, botonEditar) {
@@ -337,8 +333,7 @@
         extra.className = 'consulta-extra';
         const origenDesc=(snapshot.origenes||[]).find(o=>String(o.codigo)===String(fila.origen))?.descripcion;
         const fecha=fila.estado==='oracle'?fila.fechaLote:
-            (articulos.get(upper(fila.codigoArticulo))?.requiereBatch ?
-                (snapshot.batches||[]).find(b=>upper(b.batch)===upper(fila.batch)&&upper(b.articulo)===upper(fila.codigoArticulo))?.fecha : null);
+            (fila.fechaLote??(snapshot.batches||[]).find(b=>upper(b.batch)===upper(fila.batch)&&upper(b.articulo)===upper(fila.codigoArticulo))?.fecha);
         const extras=[];
         if(fila.origen!=null&&fila.origen!=='') extras.push('Origen: '+fila.origen+(origenDesc?' - '+origenDesc:''));
         if(fila.batch) extras.push('Batch: '+fila.batch);
@@ -557,15 +552,11 @@
         return origen;
     }
     function validarBatch() {
-        const { articulo, articuloKey, referencia, modo } = validarArticulo();
+        const { referencia, modo } = validarArticulo();
         const batch = upper($('batch').value) ||
             (modo !== '1' ? upper(referencia?.batch) : '');
-        if (articulo.requiereBatch && !batch)
-            throw new Error('Este artículo requiere batch. Escanee o digite uno.');
         if (batch.length > 30)
             throw new Error('El batch no puede superar 30 caracteres.');
-        if (articulo.requiereBatch && !batches.has(batch + '|' + articuloKey))
-            throw new Error('El batch ' + batch + ' no existe para este artículo en PRDBATCH.');
         return batch;
     }
     function validarHasta(indice, enfocarError = true) {
@@ -577,10 +568,8 @@
                 if (i === 1) {
                     $('descripcionArticulo').textContent = dato.articulo.codigo + ' — ' +
                         (dato.articulo.descripcion || '');
-                    $('metaArticuloLocal').textContent = dato.articulo.requiereBatch ?
-                        'Batch obligatorio para este artículo' : 'Batch opcional';
-                    $('labelBatchLocal').textContent = dato.articulo.requiereBatch ?
-                        'Batch (obligatorio)' : 'Batch (opcional)';
+                    $('metaArticuloLocal').textContent = 'Batch opcional';
+                    $('labelBatchLocal').textContent = 'Batch (opcional)';
                     const key=filaKey($('localiza').value,dato.articuloKey);
                     if (articuloPrecargado!==key) {
                         articuloPrecargado=key;
@@ -784,9 +773,9 @@
         clearTimeout(temporizadorLocal); temporizadorLocal=null;
         if(!snapshot||bloquearCambioToma()||$('pasoCaptura').hidden||!$('cantidad').value.trim()) return;
         try {
-            const {articulo}=validarArticulo();
+            validarArticulo();
             if(String(snapshot.modo)==='1'&&!$('origen').value.trim()) return;
-            if(articulo.requiereBatch&&!$('batch').value.trim()&&String(snapshot.modo)==='1') return;
+            if(!$('batch').value.trim()) return;
         } catch { return; }
         const key=snapshot.clave, loc=$('localiza').value, cod=$('codigo').value;
         temporizadorLocal=setTimeout(()=>{
@@ -796,7 +785,7 @@
                 $('formCaptura').requestSubmit();
         },800);
     }
-    for (const id of ['cantidad','origen','batch']) $(id).addEventListener('change',programarAutoGuardadoLocal);
+    $('batch').addEventListener('change',programarAutoGuardadoLocal);
     $('batch').addEventListener('blur',programarAutoGuardadoLocal);
     for(const id of ['localiza','codigo','cantidad','origen','batch']) $(id).addEventListener('input',()=>{
         clearTimeout(temporizadorLocal); temporizadorLocal=null;

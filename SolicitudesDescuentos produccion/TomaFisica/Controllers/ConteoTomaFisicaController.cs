@@ -185,7 +185,7 @@ public partial class ConteoTomaFisicaController : Controller
             "3" => detalle?.CONTEO3, _ => null
         };
         return Json(new { ok = true, codigoArticulo = articulo.Codigo, descripcion = articulo.Descripcion,
-            medida = articulo.Medida, requiereBatch = articulo.RequiereBatch,
+            medida = articulo.Medida, requiereBatch = false,
              cantidadEscaneada = interpretacion.Cantidad,
             existeDetalle = detalle != null, conteoActual,
             conteo1 = detalle?.CONTEO1, conteo2 = detalle?.CONTEO2, conteo3 = detalle?.CONTEO3,
@@ -199,125 +199,136 @@ public partial class ConteoTomaFisicaController : Controller
         string? codigo, string? cantidad, string? origen, string? batch, CancellationToken cancellationToken)
     {
 
-        var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken);
-        if (!validacion.Ok)
-            return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
-        var toma = validacion.Toma!;
-        var modoKey = validacion.Modo!;
-        var localizaKey = Normalizar(localiza);
-        var localizacion = await ValidarLocalizacionAsync(toma, localizaKey, cancellationToken);
-        if (!localizacion.Ok)
-            return BadRequest(new { ok = false, mensaje = localizacion.Mensaje });
-        var interpretacion = InterpretarCodigoEscaneado(codigo);
-        if (!interpretacion.Ok)
-            return BadRequest(new { ok = false, mensaje = interpretacion.Mensaje });
-
-        decimal cantidadFinal;
-        if (!string.IsNullOrWhiteSpace(cantidad))
-        {
-            if (!TryParseCantidad(cantidad, out cantidadFinal))
-                return BadRequest(new { ok = false, mensaje = "La cantidad digitada no es válida." });
-        }
-        else if (interpretacion.Cantidad.HasValue)
-            cantidadFinal = interpretacion.Cantidad.Value;
-        else
-            return BadRequest(new { ok = false, mensaje = "Debe indicar la cantidad del conteo." });
-        if (cantidadFinal < 0)
-            return BadRequest(new { ok = false, mensaje = "La cantidad no puede ser negativa." });
-
-        var articulo = await ResolverArticuloAsync(Normalizar(toma.COD_CIA), interpretacion.Codigo!, cancellationToken);
-        if (articulo == null)
-            return NotFound(new { ok = false, mensaje = $"El código {interpretacion.Codigo} no corresponde a un artículo existente." });
-
-        var detalle = await _context.INV_DETTOMAFIs.FirstOrDefaultAsync(x =>
-            x.SECUENCIA == secuencia && x.COD_LOTE == LotePredeterminado &&
-            x.LOCALIZA != null && x.COD_ARTICULO != null &&
-            x.LOCALIZA.Trim().ToUpper() == localizaKey &&
-            x.COD_ARTICULO.Trim().ToUpper() == articulo.CodigoNormalizado,
-            cancellationToken);
-
-        if (modoKey == "2" && !(detalle?.CONTEO1 >= 0))
-            return BadRequest(new { ok = false,
-                mensaje = "Solo puede registrar Conteo 2 para articulos que ya tengan Conteo 1 en esta toma y localizacion." });
-        if (modoKey == "3" && !(detalle?.CONTEO2 >= 0))
-            return BadRequest(new { ok = false,
-                mensaje = "Solo puede registrar Verificacion para articulos que ya tengan Conteo 2 en esta toma y localizacion." });
-
-        // En etapas posteriores se conservan los datos registrados en Conteo 1
-        // cuando no se envia un nuevo origen o batch.
-        var origenKey = (origen ?? "").Trim();
-        if (modoKey != "1" && origenKey.Length == 0)
-            origenKey = detalle?.ORIGEN?.ToString(CultureInfo.InvariantCulture) ?? "";
-        if (modoKey == "1" && origenKey.Length == 0)
-            return BadRequest(new { ok = false, mensaje = "El origen es obligatorio en Conteo 1." });
-
-        var origenResult = await ResolverOrigenAsync(origenKey, cancellationToken);
-        if (!origenResult.Ok)
-            return BadRequest(new { ok = false, mensaje = origenResult.Mensaje });
-
-        var batchKey = Normalizar(batch);
-        if (modoKey != "1" && batchKey.Length == 0)
-            batchKey = Normalizar(detalle?.BATCH);
-        if (articulo.RequiereBatch && batchKey.Length == 0)
-            return BadRequest(new { ok = false,
-                mensaje = $"El artículo {articulo.Codigo} requiere batch (PRODUCTO TERMINADO, REQUIEREBATCH = S)." });
-
-        // Solo los productos terminados que requieren batch deben validarse
-        // contra PNORDENES y PRDBATCH. Para otros artículos el batch es opcional.
-        var batchResult = articulo.RequiereBatch
-            ? await ResolverBatchAsync(batchKey, articulo.CodigoNormalizado, cancellationToken)
-            : BatchOpcional(batchKey);
-        if (!batchResult.Ok)
-            return BadRequest(new { ok = false, mensaje = batchResult.Mensaje });
-
-        var esNuevo = detalle == null;
-        if (detalle == null)
-        {
-            detalle = new INV_DETTOMAFI
-            {
-                SECUENCIA = secuencia, COD_LOTE = LotePredeterminado,
-                COD_ARTICULO = articulo.Codigo, LOCALIZA = localizaKey,
-                CAN_EXISTE = 0, COSTO = 0, CONTEO1 = null, CONTEO2 = null,
-                CONTEO3 = null, LOCAL1 = "S", REPLICA1 = "S",
-                ORIGEN = null, BATCH = null, FECHALOTE = null, RESERVA = "N"
-            };
-            _context.INV_DETTOMAFIs.Add(detalle);
-        }
-
-        // Cada conteo se guarda en su propio campo; el conteo 2 nunca
-        // sobrescribe el conteo 1, ni la verificacion modifica los anteriores.
-        if (modoKey == "1") detalle.CONTEO1 = cantidadFinal;
-        else if (modoKey == "2") detalle.CONTEO2 = cantidadFinal;
-        else detalle.CONTEO3 = cantidadFinal;
-
-        detalle.ORIGEN = origenResult.Origen;
-        detalle.BATCH = batchResult.Batch;
-        detalle.FECHALOTE = batchResult.Fecha;
         try
         {
             await using var transaccion = await _context.Database.BeginTransactionAsync(cancellationToken);
+            if (!await BloquearTomaAsync(secuencia, cancellationToken))
+                return NotFound(new { ok = false, mensaje = "La toma ya no existe." });
+
+            var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken);
+            if (!validacion.Ok)
+                return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
+            var toma = validacion.Toma!;
+            var modoKey = validacion.Modo!;
+            var localizaKey = Normalizar(localiza);
+            var localizacion = await ValidarLocalizacionAsync(toma, localizaKey, cancellationToken);
+            if (!localizacion.Ok)
+                return BadRequest(new { ok = false, mensaje = localizacion.Mensaje });
+            var interpretacion = InterpretarCodigoEscaneado(codigo);
+            if (!interpretacion.Ok)
+                return BadRequest(new { ok = false, mensaje = interpretacion.Mensaje });
+
+            decimal cantidadFinal;
+            if (!string.IsNullOrWhiteSpace(cantidad))
+            {
+                if (!TryParseCantidad(cantidad, out cantidadFinal))
+                    return BadRequest(new { ok = false, mensaje = "La cantidad digitada no es válida." });
+            }
+            else if (interpretacion.Cantidad.HasValue)
+                cantidadFinal = interpretacion.Cantidad.Value;
+            else
+                return BadRequest(new { ok = false, mensaje = "Debe indicar la cantidad del conteo." });
+            if (cantidadFinal < 0)
+                return BadRequest(new { ok = false, mensaje = "La cantidad no puede ser negativa." });
+
+            var articulo = await ResolverArticuloAsync(Normalizar(toma.COD_CIA), interpretacion.Codigo!, cancellationToken);
+            if (articulo == null)
+                return NotFound(new { ok = false, mensaje = $"El código {interpretacion.Codigo} no corresponde a un artículo existente." });
+
+            await BloquearDetalleAsync(secuencia, localizaKey, articulo.CodigoNormalizado, cancellationToken);
+            var detalle = await _context.INV_DETTOMAFIs.FirstOrDefaultAsync(x =>
+                x.SECUENCIA == secuencia && x.COD_LOTE == LotePredeterminado &&
+                x.LOCALIZA != null && x.COD_ARTICULO != null &&
+                x.LOCALIZA.Trim().ToUpper() == localizaKey &&
+                x.COD_ARTICULO.Trim().ToUpper() == articulo.CodigoNormalizado,
+                cancellationToken);
+
+            if (modoKey == "2" && !(detalle?.CONTEO1 >= 0))
+                return BadRequest(new { ok = false,
+                    mensaje = "Solo puede registrar Conteo 2 para articulos que ya tengan Conteo 1 en esta toma y localizacion." });
+            if (modoKey == "3" && !(detalle?.CONTEO2 >= 0))
+                return BadRequest(new { ok = false,
+                    mensaje = "Solo puede registrar Verificacion para articulos que ya tengan Conteo 2 en esta toma y localizacion." });
+
+            var actual = modoKey switch
+            {
+                "1" => detalle?.CONTEO1, "2" => detalle?.CONTEO2, _ => detalle?.CONTEO3
+            };
+            if (actual.HasValue)
+                return Conflict(new { ok = false, codigo = "CONTEO_EXISTENTE",
+                    mensaje = "Ya existe un conteo confirmado para esta toma, localización, artículo y etapa. Se conserva el primero.",
+                    cantidadRegistrada = actual });
+
+            // En etapas posteriores se conservan los datos registrados en Conteo 1
+            // cuando no se envia un nuevo origen o batch.
+            var origenKey = (origen ?? "").Trim();
+            if (modoKey != "1" && origenKey.Length == 0)
+                origenKey = detalle?.ORIGEN?.ToString(CultureInfo.InvariantCulture) ?? "";
+            if (modoKey == "1" && origenKey.Length == 0)
+                return BadRequest(new { ok = false, mensaje = "El origen es obligatorio en Conteo 1." });
+
+            var origenResult = await ResolverOrigenAsync(origenKey, cancellationToken);
+            if (!origenResult.Ok)
+                return BadRequest(new { ok = false, mensaje = origenResult.Mensaje });
+
+            var batchKey = Normalizar(batch);
+            if (modoKey != "1" && batchKey.Length == 0)
+                batchKey = Normalizar(detalle?.BATCH);
+            var batchResult = await ResolverOCrearBatchAsync(batchKey, articulo.Codigo,
+                articulo.Descripcion, cancellationToken);
+            if (!batchResult.Ok)
+                return BadRequest(new { ok = false, mensaje = batchResult.Mensaje });
+
+            var esNuevo = detalle == null;
+            if (detalle == null)
+            {
+                detalle = new INV_DETTOMAFI
+                {
+                    SECUENCIA = secuencia, COD_LOTE = LotePredeterminado,
+                    COD_ARTICULO = articulo.Codigo, LOCALIZA = localizaKey,
+                    CAN_EXISTE = 0, COSTO = 0, CONTEO1 = null, CONTEO2 = null,
+                    CONTEO3 = null, LOCAL1 = "S", REPLICA1 = "S",
+                    ORIGEN = null, BATCH = null, FECHALOTE = null, RESERVA = "N"
+                };
+                _context.INV_DETTOMAFIs.Add(detalle);
+            }
+
+            // Cada conteo se guarda en su propio campo; el conteo 2 nunca
+            // sobrescribe el conteo 1, ni la verificacion modifica los anteriores.
+            if (modoKey == "1") detalle.CONTEO1 = cantidadFinal;
+            else if (modoKey == "2") detalle.CONTEO2 = cantidadFinal;
+            else detalle.CONTEO3 = cantidadFinal;
+
+            detalle.ORIGEN = origenResult.Origen;
+            detalle.BATCH = batchResult.Batch;
+            detalle.FECHALOTE = batchResult.Fecha;
             await AsegurarLocalizacionAsync(toma, localizaKey, cancellationToken);
             await _context.SaveChangesAsync(cancellationToken);
             await transaccion.CommitAsync(cancellationToken);
+
+            decimal? conteoGuardado = modoKey switch
+            {
+                "1" => detalle.CONTEO1, "2" => detalle.CONTEO2, _ => detalle.CONTEO3
+            };
+            return Json(new { ok = true, mensaje = esNuevo ? "Conteo registrado." : "Conteo actualizado.",
+                codigoArticulo = articulo.Codigo, descripcion = articulo.Descripcion, medida = articulo.Medida,
+                localiza = localizaKey, lote = LotePredeterminado, origen = detalle.ORIGEN,
+                desOrigen = origenResult.Descripcion,
+                batch = detalle.BATCH, fechaLote = detalle.FECHALOTE,
+                cantidad = conteoGuardado, conteo1 = detalle.CONTEO1, conteo2 = detalle.CONTEO2,
+                conteo3 = detalle.CONTEO3, esNuevo });
+        }
+        catch (Exception ex) when (EsBloqueoTemporal(ex))
+        {
+            _context.ChangeTracker.Clear();
+            return StatusCode(503, new { ok = false, mensaje = "La toma o el artículo están ocupados. Reintente; no se confirmó el cambio." });
         }
         catch (Exception ex) when (ex is DbUpdateException or OracleException)
         {
             _context.ChangeTracker.Clear();
-            return StatusCode(500, new { ok = false, mensaje = "No fue posible guardar el conteo.",
-                detalle = ex.GetBaseException().Message });
+            return StatusCode(500, new { ok = false, mensaje = "No fue posible guardar el cambio.", detalle = ex.GetBaseException().Message });
         }
 
-        decimal? conteoGuardado = modoKey switch
-        {
-            "1" => detalle.CONTEO1, "2" => detalle.CONTEO2, _ => detalle.CONTEO3
-        };
-        return Json(new { ok = true, mensaje = esNuevo ? "Conteo registrado." : "Conteo actualizado.",
-            codigoArticulo = articulo.Codigo, descripcion = articulo.Descripcion, medida = articulo.Medida,
-            localiza = localizaKey, lote = LotePredeterminado, origen = detalle.ORIGEN,
-            desOrigen = origenResult.Descripcion,
-            batch = detalle.BATCH, fechaLote = detalle.FECHALOTE,
-            cantidad = conteoGuardado, conteo1 = detalle.CONTEO1, conteo2 = detalle.CONTEO2,
-            conteo3 = detalle.CONTEO3, esNuevo });
     }
 
     [HttpGet]
@@ -419,67 +430,73 @@ public partial class ConteoTomaFisicaController : Controller
         CancellationToken cancellationToken)
     {
 
-        var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken);
-        if (!validacion.Ok)
-            return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
-        var localizaKey = Normalizar(localiza);
-        var articuloKey = Normalizar(codigoArticulo);
-        var validaLoc = await ValidarLocalizacionAsync(validacion.Toma!, localizaKey, cancellationToken);
-        if (!validaLoc.Ok)
-            return BadRequest(new { ok = false, mensaje = validaLoc.Mensaje });
-        if (articuloKey.Length == 0)
-            return BadRequest(new { ok = false, mensaje = "Debe indicar el artículo." });
+        try
+        {
+            await using var transaccion = await _context.Database.BeginTransactionAsync(cancellationToken);
+            if (!await BloquearTomaAsync(secuencia, cancellationToken))
+                return NotFound(new { ok = false, mensaje = "La toma ya no existe." });
 
-        var detalle = await _context.INV_DETTOMAFIs.FirstOrDefaultAsync(x =>
-            x.SECUENCIA == secuencia && x.COD_LOTE == LotePredeterminado &&
-            x.LOCALIZA != null && x.COD_ARTICULO != null &&
-            x.LOCALIZA.Trim().ToUpper() == localizaKey &&
-            x.COD_ARTICULO.Trim().ToUpper() == articuloKey,
-            cancellationToken);
-        if (detalle == null)
-            return NotFound(new { ok = false, mensaje = "El detalle de la toma ya no existe." });
+            var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken);
+            if (!validacion.Ok)
+                return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
+            var localizaKey = Normalizar(localiza);
+            var articuloKey = Normalizar(codigoArticulo);
+            var validaLoc = await ValidarLocalizacionAsync(validacion.Toma!, localizaKey, cancellationToken);
+            if (!validaLoc.Ok)
+                return BadRequest(new { ok = false, mensaje = validaLoc.Mensaje });
+            if (articuloKey.Length == 0)
+                return BadRequest(new { ok = false, mensaje = "Debe indicar el artículo." });
 
-        var origenKey = (origen ?? "").Trim();
-        if (detalle.CONTEO1.HasValue && origenKey.Length == 0)
-            return BadRequest(new { ok = false, mensaje = "El origen es obligatorio para registros con Conteo 1." });
-        var origenResult = await ResolverOrigenAsync(origenKey, cancellationToken);
-        if (!origenResult.Ok)
-            return BadRequest(new { ok = false, mensaje = origenResult.Mensaje });
-        var articuloMaster = await _context.INV_ARTICULOs.AsNoTracking()
-            .Where(x => x.COD_ARTICULO != null &&
-                x.COD_ARTICULO.Trim().ToUpper() == articuloKey)
-            .Select(x => new { x.REQUIEREBATCH, x.TIPOINVENTARIO })
-            .FirstOrDefaultAsync(cancellationToken);
-        if (articuloMaster == null)
-            return NotFound(new { ok = false, mensaje = $"El articulo {articuloKey} no existe en INV_ARTICULO." });
+            await BloquearDetalleAsync(secuencia, localizaKey, articuloKey, cancellationToken);
+            var detalle = await _context.INV_DETTOMAFIs.FirstOrDefaultAsync(x =>
+                x.SECUENCIA == secuencia && x.COD_LOTE == LotePredeterminado &&
+                x.LOCALIZA != null && x.COD_ARTICULO != null &&
+                x.LOCALIZA.Trim().ToUpper() == localizaKey &&
+                x.COD_ARTICULO.Trim().ToUpper() == articuloKey,
+                cancellationToken);
+            if (detalle == null)
+                return NotFound(new { ok = false, mensaje = "El detalle de la toma ya no existe." });
 
-        var batchKey = Normalizar(batch);
-        var requiereValidacionBatch =
-            RequiereValidacionBatch(articuloMaster.TIPOINVENTARIO, articuloMaster.REQUIEREBATCH);
-        if (requiereValidacionBatch && batchKey.Length == 0)
-            return BadRequest(new { ok = false,
-                mensaje = $"El artículo {articuloKey} requiere batch (PRODUCTO TERMINADO, REQUIEREBATCH = S)." });
+            var origenKey = (origen ?? "").Trim();
+            if (detalle.CONTEO1.HasValue && origenKey.Length == 0)
+                return BadRequest(new { ok = false, mensaje = "El origen es obligatorio para registros con Conteo 1." });
+            var origenResult = await ResolverOrigenAsync(origenKey, cancellationToken);
+            if (!origenResult.Ok)
+                return BadRequest(new { ok = false, mensaje = origenResult.Mensaje });
+            var articuloMaster = await _context.INV_ARTICULOs.AsNoTracking()
+                .Where(x => x.COD_ARTICULO != null &&
+                    x.COD_ARTICULO.Trim().ToUpper() == articuloKey)
+                .Select(x => new { x.COD_ARTICULO, x.DESCRIPCION })
+                .FirstOrDefaultAsync(cancellationToken);
+            if (articuloMaster == null)
+                return NotFound(new { ok = false, mensaje = $"El articulo {articuloKey} no existe en INV_ARTICULO." });
 
-        var batchResult = requiereValidacionBatch
-            ? await ResolverBatchAsync(batchKey, articuloKey, cancellationToken)
-            : BatchOpcional(batchKey);
-        if (!batchResult.Ok)
-            return BadRequest(new { ok = false, mensaje = batchResult.Mensaje });
+            var batchKey = Normalizar(batch);
+            var batchResult = await ResolverOCrearBatchAsync(batchKey, articuloMaster.COD_ARTICULO,
+                articuloMaster.DESCRIPCION ?? "", cancellationToken);
+            if (!batchResult.Ok)
+                return BadRequest(new { ok = false, mensaje = batchResult.Mensaje });
 
-        detalle.ORIGEN = origenResult.Origen;
-        detalle.BATCH = batchResult.Batch;
-        detalle.FECHALOTE = batchResult.Fecha;
-        try { await _context.SaveChangesAsync(cancellationToken); }
-        catch (DbUpdateException ex)
+            detalle.ORIGEN = origenResult.Origen;
+            detalle.BATCH = batchResult.Batch;
+            detalle.FECHALOTE = batchResult.Fecha;
+            await _context.SaveChangesAsync(cancellationToken);
+            await transaccion.CommitAsync(cancellationToken);
+            return Json(new { ok = true, mensaje = "Origen y batch actualizados correctamente.",
+                origen = detalle.ORIGEN, desOrigen = origenResult.Descripcion,
+                batch = detalle.BATCH, fechaLote = detalle.FECHALOTE });
+        }
+        catch (Exception ex) when (EsBloqueoTemporal(ex))
         {
             _context.ChangeTracker.Clear();
-            return StatusCode(500, new { ok = false,
-                mensaje = "No fue posible modificar el origen y batch.",
-                detalle = ex.GetBaseException().Message });
+            return StatusCode(503, new { ok = false, mensaje = "La toma o el artículo están ocupados. Reintente; no se confirmó el cambio." });
         }
-        return Json(new { ok = true, mensaje = "Origen y batch actualizados correctamente.",
-            origen = detalle.ORIGEN, desOrigen = origenResult.Descripcion,
-            batch = detalle.BATCH, fechaLote = detalle.FECHALOTE });
+        catch (Exception ex) when (ex is DbUpdateException or OracleException)
+        {
+            _context.ChangeTracker.Clear();
+            return StatusCode(500, new { ok = false, mensaje = "No fue posible guardar el cambio.", detalle = ex.GetBaseException().Message });
+        }
+
     }
 
     [HttpPost]
@@ -488,49 +505,63 @@ public partial class ConteoTomaFisicaController : Controller
         string? localiza, string? codigoArticulo, CancellationToken cancellationToken)
     {
 
-        var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken);
-        if (!validacion.Ok)
-            return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
-        var localizaKey = Normalizar(localiza);
-        var articuloKey = Normalizar(codigoArticulo);
-        if (localizaKey.Length == 0 || articuloKey.Length == 0)
-            return BadRequest(new { ok = false, mensaje = "La localización y el artículo son obligatorios." });
-        var validaLoc = await ValidarLocalizacionAsync(validacion.Toma!, localizaKey, cancellationToken);
-        if (!validaLoc.Ok)
-            return BadRequest(new { ok = false, mensaje = validaLoc.Mensaje });
-
-        var detalle = await _context.INV_DETTOMAFIs.FirstOrDefaultAsync(x =>
-            x.SECUENCIA == secuencia && x.COD_LOTE == LotePredeterminado &&
-            x.LOCALIZA != null && x.COD_ARTICULO != null &&
-            x.LOCALIZA.Trim().ToUpper() == localizaKey &&
-            x.COD_ARTICULO.Trim().ToUpper() == articuloKey,
-            cancellationToken);
-        if (detalle == null)
-            return NotFound(new { ok = false, mensaje = "El registro de conteo ya no existe." });
-        var modoKey = validacion.Modo!;
-        decimal? anterior = modoKey switch
+        try
         {
-            "1" => detalle.CONTEO1, "2" => detalle.CONTEO2, _ => detalle.CONTEO3
-        };
-        if (!anterior.HasValue)
-            return BadRequest(new { ok = false, mensaje = "El conteo seleccionado ya está vacío." });
-        if (modoKey == "1" && (detalle.CONTEO2.HasValue || detalle.CONTEO3.HasValue))
-            return BadRequest(new { ok = false, mensaje = "No se puede eliminar Conteo 1 porque el articulo ya tiene Conteo 2 o Verificacion." });
-        if (modoKey == "2" && detalle.CONTEO3.HasValue)
-            return BadRequest(new { ok = false, mensaje = "No se puede eliminar Conteo 2 porque el articulo ya tiene Verificacion." });
-        if (modoKey == "1") detalle.CONTEO1 = null;
-        else if (modoKey == "2") detalle.CONTEO2 = null;
-        else detalle.CONTEO3 = null;
-        try { await _context.SaveChangesAsync(cancellationToken); }
-        catch (DbUpdateException ex)
+            await using var transaccion = await _context.Database.BeginTransactionAsync(cancellationToken);
+            if (!await BloquearTomaAsync(secuencia, cancellationToken))
+                return NotFound(new { ok = false, mensaje = "La toma ya no existe." });
+
+            var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken);
+            if (!validacion.Ok)
+                return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
+            var localizaKey = Normalizar(localiza);
+            var articuloKey = Normalizar(codigoArticulo);
+            if (localizaKey.Length == 0 || articuloKey.Length == 0)
+                return BadRequest(new { ok = false, mensaje = "La localización y el artículo son obligatorios." });
+            var validaLoc = await ValidarLocalizacionAsync(validacion.Toma!, localizaKey, cancellationToken);
+            if (!validaLoc.Ok)
+                return BadRequest(new { ok = false, mensaje = validaLoc.Mensaje });
+
+            await BloquearDetalleAsync(secuencia, localizaKey, articuloKey, cancellationToken);
+            var detalle = await _context.INV_DETTOMAFIs.FirstOrDefaultAsync(x =>
+                x.SECUENCIA == secuencia && x.COD_LOTE == LotePredeterminado &&
+                x.LOCALIZA != null && x.COD_ARTICULO != null &&
+                x.LOCALIZA.Trim().ToUpper() == localizaKey &&
+                x.COD_ARTICULO.Trim().ToUpper() == articuloKey,
+                cancellationToken);
+            if (detalle == null)
+                return NotFound(new { ok = false, mensaje = "El registro de conteo ya no existe." });
+            var modoKey = validacion.Modo!;
+            decimal? anterior = modoKey switch
+            {
+                "1" => detalle.CONTEO1, "2" => detalle.CONTEO2, _ => detalle.CONTEO3
+            };
+            if (!anterior.HasValue)
+                return BadRequest(new { ok = false, mensaje = "El conteo seleccionado ya está vacío." });
+            if (modoKey == "1" && (detalle.CONTEO2.HasValue || detalle.CONTEO3.HasValue))
+                return BadRequest(new { ok = false, mensaje = "No se puede eliminar Conteo 1 porque el articulo ya tiene Conteo 2 o Verificacion." });
+            if (modoKey == "2" && detalle.CONTEO3.HasValue)
+                return BadRequest(new { ok = false, mensaje = "No se puede eliminar Conteo 2 porque el articulo ya tiene Verificacion." });
+            if (modoKey == "1") detalle.CONTEO1 = null;
+            else if (modoKey == "2") detalle.CONTEO2 = null;
+            else detalle.CONTEO3 = null;
+            await _context.SaveChangesAsync(cancellationToken);
+            await transaccion.CommitAsync(cancellationToken);
+            return Json(new { ok = true, mensaje = $"Se eliminó el conteo {modoKey} del artículo {articuloKey}.",
+                localiza = localizaKey, codigoArticulo = articuloKey, valorAnterior = anterior,
+                conteo1 = detalle.CONTEO1, conteo2 = detalle.CONTEO2, conteo3 = detalle.CONTEO3 });
+        }
+        catch (Exception ex) when (EsBloqueoTemporal(ex))
         {
             _context.ChangeTracker.Clear();
-            return StatusCode(500, new { ok = false, mensaje = "No fue posible eliminar el conteo.",
-                detalle = ex.GetBaseException().Message });
+            return StatusCode(503, new { ok = false, mensaje = "La toma o el artículo están ocupados. Reintente; no se confirmó el cambio." });
         }
-        return Json(new { ok = true, mensaje = $"Se eliminó el conteo {modoKey} del artículo {articuloKey}.",
-            localiza = localizaKey, codigoArticulo = articuloKey, valorAnterior = anterior,
-            conteo1 = detalle.CONTEO1, conteo2 = detalle.CONTEO2, conteo3 = detalle.CONTEO3 });
+        catch (Exception ex) when (ex is DbUpdateException or OracleException)
+        {
+            _context.ChangeTracker.Clear();
+            return StatusCode(500, new { ok = false, mensaje = "No fue posible guardar el cambio.", detalle = ex.GetBaseException().Message });
+        }
+
     }
 
     private async Task<TomaValidacionResult> ObtenerTomaValidaAsync(
@@ -637,8 +668,7 @@ END;";
         var codigo = (articulo.COD_ARTICULO ?? "").Trim();
         return new ArticuloResuelto { Codigo = codigo, CodigoNormalizado = Normalizar(codigo),
             Descripcion = (articulo.DESCRIPCION ?? "").Trim(),
-            Medida = (articulo.MEDIDA ?? "").Trim(),
-            RequiereBatch = RequiereValidacionBatch(articulo.TIPOINVENTARIO, articulo.REQUIEREBATCH) };
+            Medida = (articulo.MEDIDA ?? "").Trim() };
     }
 
     private async Task<OrigenResult> ResolverOrigenAsync(string? origen, CancellationToken ct)
@@ -655,74 +685,117 @@ END;";
         return new OrigenResult(true, "", registro.ORIGEN, (registro.DESCRIPCION ?? "").Trim());
     }
 
-    private static bool RequiereValidacionBatch(string? tipoInventario, string? requiereBatch) =>
-        Normalizar(tipoInventario) == "PRODUCTO TERMINADO" && Normalizar(requiereBatch) == "S";
-
-    // Para artículos que no sean producto terminado con batch obligatorio,
-    // se permite dejar el batch vacío o registrar su valor sin consultar PRDBATCH.
-    private static BatchResult BatchOpcional(string batch) =>
-        batch.Length > 30
-            ? new BatchResult(false, "El batch no puede superar 30 caracteres.", null, null)
-            : new BatchResult(true, "", batch.Length == 0 ? null : batch, null);
-
-    private async Task<BatchResult> ResolverBatchAsync(
-        string batch, string codigoArticulo, CancellationToken ct)
+    // PRDBATCH no tiene una clave única en el modelo y puede contener varias
+    // filas históricas. La fila del maestro serializa el alta por artículo
+    // entre todas las instancias IIS y todas las tomas, sin cambiar históricos.
+    // El alta y el detalle se confirman o revierten en la misma transacción.
+    private async Task<BatchResult> ResolverOCrearBatchAsync(
+        string batch, string codigoArticulo, string descripcion, CancellationToken ct)
     {
         if (batch.Length == 0)
             return new BatchResult(true, "", null, null);
         if (batch.Length > 30)
             return new BatchResult(false, "El batch no puede superar 30 caracteres.", null, null);
-        if (codigoArticulo.Length == 0)
-            return new BatchResult(false, "Debe indicar un articulo valido para el batch.", null, null);
-
-        // Validar batch y artículo en PRDBATCH, fuente utilizada también
-        // por la descarga offline. Se recupera la fecha más reciente disponible.
+        var tx = _context.Database.CurrentTransaction
+            ?? throw new InvalidOperationException("El registro de batch requiere una transacción.");
         var conexion = _context.Database.GetDbConnection();
-        var cerrar = conexion.State != System.Data.ConnectionState.Open;
-        if (cerrar)
-            await conexion.OpenAsync(ct);
-        try
+        async Task<BatchResult?> BuscarAsync()
         {
-            using var comando = conexion.CreateCommand();
-            // Al sincronizar offline este método también se usa dentro de una
-            // transacción Oracle; el comando debe asociarse a esa transacción.
-            if (_context.Database.CurrentTransaction is { } transaccionActual)
-                comando.Transaction = transaccionActual.GetDbTransaction();
-            comando.CommandText = @"
-                SELECT BATCH, FECHA
-                FROM (
-                    SELECT TRIM(R.BATCH) BATCH, R.FECHA
-                    FROM TOMAFIS.PRDBATCH R
-                    WHERE TRIM(UPPER(R.BATCH)) = :p_batch
-                      AND TRIM(UPPER(R.ARTICULO)) = :p_articulo
-                    ORDER BY R.FECHA DESC NULLS LAST
-                )
-                WHERE ROWNUM = 1";
-            var parametroBatch = comando.CreateParameter();
-            parametroBatch.ParameterName = "p_batch";
-            parametroBatch.Value = batch;
-            comando.Parameters.Add(parametroBatch);
-            var parametroArticulo = comando.CreateParameter();
-            parametroArticulo.ParameterName = "p_articulo";
-            parametroArticulo.Value = codigoArticulo;
-            comando.Parameters.Add(parametroArticulo);
-
-            using var lector = await comando.ExecuteReaderAsync(ct);
-            if (!await lector.ReadAsync(ct))
-                return new BatchResult(false,
-                    $"El batch {batch} no existe en PRDBATCH para el artículo {codigoArticulo}.",
-                    null, null);
-
-            return new BatchResult(true, "",
-                lector.GetString(0).Trim(),
-                lector.IsDBNull(1) ? null : lector.GetDateTime(1));
+            await using var consulta = (OracleCommand)conexion.CreateCommand();
+            consulta.BindByName = true;
+            consulta.Transaction = (OracleTransaction)tx.GetDbTransaction();
+            consulta.CommandText = @"SELECT BATCH, FECHA FROM (
+    SELECT TRIM(BATCH) BATCH, FECHA FROM TOMAFIS.PRDBATCH
+    WHERE UPPER(TRIM(BATCH)) = :batch AND UPPER(TRIM(ARTICULO)) = :articulo
+    ORDER BY FECHA DESC NULLS LAST, BATCH
+) WHERE ROWNUM = 1";
+            consulta.Parameters.Add("batch", OracleDbType.Varchar2).Value = batch;
+            consulta.Parameters.Add("articulo", OracleDbType.Varchar2).Value = Normalizar(codigoArticulo);
+            await using var lector = await consulta.ExecuteReaderAsync(ct);
+            return await lector.ReadAsync(ct)
+                ? new BatchResult(true, "", lector.GetString(0).Trim(),
+                    lector.IsDBNull(1) ? null : lector.GetDateTime(1))
+                : null;
         }
-        finally
+
+        var existente = await BuscarAsync();
+        if (existente != null) return existente;
+
+        // Un segundo dispositivo puede haber creado el mismo batch mientras
+        // esperábamos. Releer DESPUÉS de obtener el bloqueo.
+        await using (var bloqueo = (OracleCommand)conexion.CreateCommand())
         {
-            if (cerrar && conexion.State == System.Data.ConnectionState.Open)
-                await conexion.CloseAsync();
+            bloqueo.BindByName = true;
+            bloqueo.Transaction = (OracleTransaction)tx.GetDbTransaction();
+            bloqueo.CommandText = @"SELECT COD_ARTICULO FROM TOMAFIS.INV_ARTICULO
+WHERE COD_ARTICULO = :articulo FOR UPDATE WAIT 20";
+            bloqueo.Parameters.Add("articulo", OracleDbType.Varchar2).Value = codigoArticulo;
+            if (await bloqueo.ExecuteScalarAsync(ct) is null or DBNull)
+                return new BatchResult(false, "El artículo ya no existe.", null, null);
         }
+        existente = await BuscarAsync();
+        if (existente != null) return existente;
+
+        // No inventar fecha de fabricación, peso, cantidad ni costos.
+        // Los datos no conocidos se dejan con los valores por defecto de Oracle.
+        await using (var alta = (OracleCommand)conexion.CreateCommand())
+        {
+            alta.BindByName = true;
+            alta.Transaction = (OracleTransaction)tx.GetDbTransaction();
+            alta.CommandText = @"INSERT INTO TOMAFIS.PRDBATCH (BATCH, ARTICULO, DESCRIPCION)
+VALUES (:batch, :articulo, :descripcion)";
+            alta.Parameters.Add("batch", OracleDbType.Varchar2).Value = batch;
+            alta.Parameters.Add("articulo", OracleDbType.Varchar2).Value = codigoArticulo;
+            alta.Parameters.Add("descripcion", OracleDbType.Varchar2).Value =
+                string.IsNullOrWhiteSpace(descripcion) ? (object)DBNull.Value : descripcion;
+            try { await alta.ExecuteNonQueryAsync(ct); }
+            catch (OracleException ex) when (ex.Number == 1)
+            {
+                var concurrente = await BuscarAsync();
+                if (concurrente != null) return concurrente;
+                throw;
+            }
+        }
+        return await BuscarAsync()
+            ?? throw new InvalidOperationException("No se pudo confirmar el batch creado.");
     }
+
+    // El encabezado también protege la creación de detalles inexistentes.
+    // Todas las escrituras de conteo (web y sincronización) usan el mismo orden.
+    private async Task<bool> BloquearTomaAsync(int secuencia, CancellationToken ct)
+    {
+        var tx = _context.Database.CurrentTransaction
+            ?? throw new InvalidOperationException("Se requiere una transacción de conteo.");
+        await using var cmd = (OracleCommand)_context.Database.GetDbConnection().CreateCommand();
+        cmd.BindByName = true;
+        cmd.Transaction = (OracleTransaction)tx.GetDbTransaction();
+        cmd.CommandText = @"SELECT SECUENCIA FROM TOMAFIS.INV_TOMAFIS
+WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
+        cmd.Parameters.Add("secuencia", OracleDbType.Int32).Value = secuencia;
+        cmd.Parameters.Add("cia", OracleDbType.Varchar2).Value = ObtenerCodCia();
+        return await cmd.ExecuteScalarAsync(ct) is not (null or DBNull);
+    }
+
+    private async Task BloquearDetalleAsync(int secuencia, string localiza, string articulo, CancellationToken ct)
+    {
+        var tx = _context.Database.CurrentTransaction
+            ?? throw new InvalidOperationException("Se requiere una transacción de conteo.");
+        await using var cmd = (OracleCommand)_context.Database.GetDbConnection().CreateCommand();
+        cmd.BindByName = true;
+        cmd.Transaction = (OracleTransaction)tx.GetDbTransaction();
+        cmd.CommandText = @"SELECT COD_ARTICULO FROM TOMAFIS.INV_DETTOMAFIS
+WHERE SECUENCIA = :secuencia AND COD_LOTE = :lote
+  AND UPPER(TRIM(LOCALIZA)) = :localiza
+  AND UPPER(TRIM(COD_ARTICULO)) = :articulo FOR UPDATE WAIT 20";
+        cmd.Parameters.Add("secuencia", OracleDbType.Int32).Value = secuencia;
+        cmd.Parameters.Add("lote", OracleDbType.Varchar2).Value = LotePredeterminado;
+        cmd.Parameters.Add("localiza", OracleDbType.Varchar2).Value = localiza;
+        cmd.Parameters.Add("articulo", OracleDbType.Varchar2).Value = articulo;
+        await cmd.ExecuteScalarAsync(ct);
+    }
+
+    private static bool EsBloqueoTemporal(Exception ex) =>
+        ex.GetBaseException() is OracleException oracle && oracle.Number is 54 or 60 or 30006;
 
     private CodigoInterpretadoResult InterpretarCodigoEscaneado(string? codigo)
     {
@@ -795,7 +868,6 @@ END;";
         public string CodigoNormalizado { get; init; } = "";
         public string Descripcion { get; init; } = "";
         public string Medida { get; init; } = "";
-        public bool RequiereBatch { get; init; }
     }
     private sealed record OrigenResult(bool Ok, string Mensaje, byte? Origen, string Descripcion);
     private sealed record BatchResult(bool Ok, string Mensaje, string? Batch, DateTime? Fecha);
