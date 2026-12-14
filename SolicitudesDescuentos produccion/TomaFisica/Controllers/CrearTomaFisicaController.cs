@@ -8,7 +8,7 @@ using TomaFisica.ModelsTomaFis;
 namespace TomaFisica.Controllers;
 
 [Authorize]
-public class CrearTomaFisicaController : Controller
+public partial class CrearTomaFisicaController : Controller
 {
     private const string CodCiaFijo = "001";
     private const string EstadoNuevaToma = "L";
@@ -101,12 +101,12 @@ public class CrearTomaFisicaController : Controller
             });
         }
 
-        if (tipoKey is not ("1" or "2" or "3"))
+        if (tipoKey is not ("1" or "2" or "3" or "4"))
         {
             return BadRequest(new
             {
                 ok = false,
-                mensaje = "El tipo de toma debe ser 1, 2 o 3."
+                mensaje = "El tipo de toma debe ser 1, 2, 3 o 4."
             });
         }
 
@@ -175,7 +175,8 @@ public class CrearTomaFisicaController : Controller
 
                 // 1 = un conteo
                 // 2 = dos conteos
-                // 3 = dos conteos + verificación
+                // 3 = dos conteos + verificación Excel
+                // 4 = Conteo 1 + verificación Excel (sin Conteo 2)
                 TIPO = tipoKey,
 
                 USUARIO = usuario,
@@ -429,11 +430,13 @@ public class CrearTomaFisicaController : Controller
     {
         await using var transaction =
             await _context.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable,
+                IsolationLevel.ReadCommitted,
                 cancellationToken);
 
         try
         {
+            if (!await BloquearEncabezadoExcelAsync(secuencia, cancellationToken))
+                return BadRequest(new { ok = false, mensaje = "No existe la toma." });
             var validacion = await ObtenerTomaAccesibleAsync(
                 secuencia,
                 tracking: true,
@@ -644,89 +647,35 @@ public class CrearTomaFisicaController : Controller
         INV_TOMAFI toma,
         CancellationToken cancellationToken)
     {
-        var detalles = await _context.INV_DETTOMAFIs
-            .AsNoTracking()
-            .Where(x =>
-                x.SECUENCIA == toma.SECUENCIA &&
-                x.COD_LOTE == LotePredeterminado &&
-                x.LOCALIZA != null &&
-                x.LOCALIZA.Trim() != LotePredeterminado)
-            .Select(x => new
-            {
-                x.CONTEO1,
-                x.CONTEO2,
-                x.CONTEO3
-            })
-            .ToListAsync(cancellationToken);
-
-        var total = detalles.Count;
-
-        var completos1 = detalles.Count(x =>
-            x.CONTEO1.HasValue && x.CONTEO1.Value >= 0);
-
-        var completos2 = detalles.Count(x =>
-            x.CONTEO2.HasValue && x.CONTEO2.Value >= 0);
-
-        var completos3 = detalles.Count(x =>
-            x.CONTEO3.HasValue && x.CONTEO3.Value >= 0);
-
-        var conteo1Completo =
-            total > 0 && completos1 == total;
-
-        var conteo2Completo =
-            total > 0 && completos2 == total;
-
-        var conteo3Completo =
-            total > 0 && completos3 == total;
-
         var tipo = Normalizar(toma.TIPO);
-        var tipoSoportado = tipo is "P" or "1" or "2" or "3";
-
-        /*
-         * El TIPO indica cuántas etapas debe completar la toma:
-         *
-         * P / 1 = solamente Conteo 1
-         * 2     = Conteo 1 + Conteo 2
-         * 3     = Conteo 1 + Conteo 2 + Verificación
-         *
-         * Para una toma tipo 3 completamente terminada:
-         * Conteo 1     = 1 / 3
-         * Conteo 2     = 2 / 3
-         * Verificación = 3 / 3
-         * Requerido    = 3 / 3 completados
-         */
-        var pasosRequeridos = tipo switch
-        {
-            "P" => 1,
-            "1" => 1,
-            "2" => 2,
-            "3" => 3,
-            _ => 0
-        };
-
-        var pasosCompletados = 0;
-
-        if (pasosRequeridos >= 1 && conteo1Completo)
-            pasosCompletados++;
-
-        if (pasosRequeridos >= 2 && conteo2Completo)
-            pasosCompletados++;
-
-        if (pasosRequeridos >= 3 && conteo3Completo)
-            pasosCompletados++;
-
-        var conteoRequerido = tipo switch
-        {
-            "P" => "Conteo 1",
-            "1" => "Conteo 1",
-            "2" => "Conteo 2",
-            "3" => "Verificación",
-            _ => "conteo requerido"
-        };
+        var usaExcel = RequiereVerificacionExcel(tipo);
+        var todos = await _context.INV_DETTOMAFIs.AsNoTracking()
+            .Where(x => x.SECUENCIA == toma.SECUENCIA && x.COD_LOTE == LotePredeterminado)
+            .Select(x => new { x.COD_ARTICULO, x.LOCALIZA, x.CONTEO1, x.CONTEO2, x.CONTEO3 })
+            .ToListAsync(cancellationToken);
+        var detalles = todos.Where(x => Normalizar(x.LOCALIZA) != LotePredeterminado).ToList();
+        var total = detalles.Count;
+        var completos1 = detalles.Count(x => x.CONTEO1 >= 0);
+        var completos2 = detalles.Count(x => x.CONTEO2 >= 0);
+        var articulos = detalles.Select(x => Normalizar(x.COD_ARTICULO)).Distinct().ToHashSet();
+        var verificados = todos.Where(x => Normalizar(x.LOCALIZA) == LotePredeterminado && x.CONTEO3 >= 0)
+            .Select(x => Normalizar(x.COD_ARTICULO)).ToHashSet();
+        var completos3 = articulos.Count(x => verificados.Contains(x));
+        var conteo1Completo = total > 0 && completos1 == total;
+        var conteo2Completo = total > 0 && completos2 == total;
+        var conteo3Completo = usaExcel && articulos.Count > 0 && articulos.IsSubsetOf(verificados);
+        var tipoSoportado = tipo is "P" or "1" or "2" or "3" or "4";
+        var pasosRequeridos = tipo switch { "P" or "1" => 1, "2" or "4" => 2, "3" => 3, _ => 0 };
+        var pasosCompletados = (conteo1Completo ? 1 : 0)
+            + ((tipo is "2" or "3") && conteo2Completo ? 1 : 0)
+            + (usaExcel && conteo3Completo ? 1 : 0);
+        var conteoRequerido = tipo switch { "P" or "1" => "Conteo 1", "2" => "Conteo 2", "3" or "4" => "Verificación Excel", _ => "conteo requerido" };
 
         return new ResumenConteos
         {
             TotalDetalles = total,
+            TotalArticulos = articulos.Count,
+            VerificacionCargada = usaExcel && verificados.Count > 0,
             Conteo1Completos = completos1,
             Conteo2Completos = completos2,
             Conteo3Completos = completos3,
@@ -791,6 +740,10 @@ public class CrearTomaFisicaController : Controller
             observacion = (toma.OBSERVACION ?? "").Trim(),
             usuario = (toma.USUARIO ?? "").Trim(),
             totalDetalles = resumen.TotalDetalles,
+            totalArticulos = resumen.TotalArticulos,
+            requiereVerificacion = RequiereVerificacionExcel(Normalizar(toma.TIPO)),
+            requiereConteo2 = Normalizar(toma.TIPO) is "2" or "3",
+            verificacionCargada = resumen.VerificacionCargada,
             conteo1Completos = resumen.Conteo1Completos,
             conteo2Completos = resumen.Conteo2Completos,
             conteo3Completos = resumen.Conteo3Completos,
@@ -869,7 +822,8 @@ public class CrearTomaFisicaController : Controller
             "P" => "Conteo 1",
             "1" => "Un conteo",
             "2" => "Dos conteos",
-            "3" => "Dos conteos + verificación",
+            "3" => "Dos conteos + verificación Excel",
+            "4" => "Un conteo + verificación Excel",
             "D" => "Conteo dinámico",
             _ => "Tipo no identificado"
         };
@@ -885,6 +839,8 @@ public class CrearTomaFisicaController : Controller
     private sealed class ResumenConteos
     {
         public int TotalDetalles { get; init; }
+        public int TotalArticulos { get; init; }
+        public bool VerificacionCargada { get; init; }
         public int Conteo1Completos { get; init; }
         public int Conteo2Completos { get; init; }
         public int Conteo3Completos { get; init; }

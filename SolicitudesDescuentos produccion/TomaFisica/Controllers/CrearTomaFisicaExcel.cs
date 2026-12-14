@@ -1,0 +1,338 @@
+using System.Globalization;
+using System.Data;
+using System.IO.Compression;
+using ClosedXML.Excel;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Oracle.ManagedDataAccess.Client;
+using TomaFisica.ModelsTomaFis;
+
+namespace TomaFisica.Controllers;
+
+public partial class CrearTomaFisicaController
+{
+    // El Excel tiene un total por artículo, no por ubicación. 001 está reservada
+    // y ya se excluye de todos los conteos físicos web/offline.
+    private static bool RequiereVerificacionExcel(string tipo) => tipo is "3" or "4";
+
+    private async Task<bool> BloquearEncabezadoExcelAsync(int secuencia, CancellationToken ct)
+    {
+        var tx = _context.Database.CurrentTransaction
+            ?? throw new InvalidOperationException("Se requiere una transacción.");
+        await using var cmd = (OracleCommand)_context.Database.GetDbConnection().CreateCommand();
+        cmd.Transaction = (OracleTransaction)tx.GetDbTransaction();
+        cmd.BindByName = true;
+        cmd.CommandText = @"SELECT SECUENCIA FROM TOMAFIS.INV_TOMAFIS
+WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
+        cmd.Parameters.Add("secuencia", OracleDbType.Int32).Value = secuencia;
+        cmd.Parameters.Add("cia", OracleDbType.Varchar2).Value = CodCiaFijo;
+        return await cmd.ExecuteScalarAsync(ct) is not (null or DBNull);
+    }
+
+    private static string CodigoExcel(string? texto)
+    {
+        var codigo = Normalizar(texto);
+        if (codigo.Length == 0) return "";
+        var sinCeros = codigo.TrimStart('0');
+        return sinCeros.Length == 0 ? "0" : sinCeros;
+    }
+
+    private static string CodigoExportado(string codigo) => CodigoExcel(codigo).PadLeft(9, '0');
+
+    private sealed record FilaExcel(string Codigo, decimal Cantidad, string Referencia);
+    private sealed record ArticuloExcel(string Codigo, string Descripcion, string Medida);
+    private sealed record ComparacionExcel(string Codigo, string Descripcion, string Medida,
+        decimal? Conteo1, decimal? Conteo2, decimal? Verificacion, bool Diferente);
+
+    private static List<FilaExcel> LeerVerificacion(IReadOnlyList<IFormFile> archivos, CancellationToken ct)
+    {
+        if (archivos.Count == 0 || archivos.Count > 10)
+            throw new InvalidDataException("Seleccione entre 1 y 10 archivos .xlsx.");
+        const long maxBytes = 20L * 1024 * 1024;
+        if (archivos.Sum(x => x.Length) > maxBytes)
+            throw new InvalidDataException("Los archivos no pueden superar 20 MB en total.");
+        var filas = new List<FilaExcel>();
+        var conocidos = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var archivo in archivos)
+        {
+            ct.ThrowIfCancellationRequested();
+            var nombre = Path.GetFileName(archivo.FileName);
+            if (!nombre.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) || archivo.Length == 0)
+                throw new InvalidDataException($"{nombre}: se requiere un archivo .xlsx válido.");
+            using var memoria = new MemoryStream();
+            archivo.CopyTo(memoria);
+            memoria.Position = 0;
+            using (var zip = new ZipArchive(memoria, ZipArchiveMode.Read, leaveOpen:true))
+            {
+                if (zip.Entries.Count > 5000 || zip.Entries.Sum(x => x.Length) > 100L * 1024 * 1024)
+                    throw new InvalidDataException($"{nombre}: el contenido descomprimido es demasiado grande.");
+            }
+            memoria.Position = 0;
+            using var libro = new XLWorkbook(memoria);
+            var hojasValidas = 0;
+            foreach (var hoja in libro.Worksheets)
+            {
+                var primera = hoja.FirstRowUsed();
+                if (primera == null) continue;
+                var cabeceras = primera.CellsUsed().Select(c => new { Col = c.Address.ColumnNumber, Nombre = Normalizar(c.GetString()) }).ToList();
+                var columnaCodigo = cabeceras.FirstOrDefault(c => c.Nombre is "CODIGO" or "CÓDIGO")?.Col;
+                var columnaCantidad = cabeceras.FirstOrDefault(c => c.Nombre is "EXISTENCIA" or "CANTIDAD")?.Col;
+                if (!columnaCodigo.HasValue || !columnaCantidad.HasValue)
+                    throw new InvalidDataException($"{nombre} / {hoja.Name}: faltan las columnas CODIGO y EXISTENCIA (o CANTIDAD).");
+                hojasValidas++;
+                foreach (var fila in hoja.RowsUsed().Where(r => r.RowNumber() > primera.RowNumber()))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var c = fila.Cell(columnaCodigo.Value);
+                    var q = fila.Cell(columnaCantidad.Value);
+                    if (c.IsEmpty() && q.IsEmpty()) continue;
+                    var referencia = $"{nombre} / {hoja.Name}, fila {fila.RowNumber()}";
+                    if (c.HasFormula || q.HasFormula)
+                        throw new InvalidDataException($"{referencia}: se requieren valores, no fórmulas, en código y cantidad.");
+                    string texto;
+                    if (c.DataType == XLDataType.Number)
+                    {
+                        var n = c.GetDouble();
+                        if (n < 0 || n != Math.Truncate(n) || n > 999999999999999d)
+                            throw new InvalidDataException($"{referencia}: código numérico inválido; guárdelo como texto.");
+                        texto = n.ToString("0", CultureInfo.InvariantCulture);
+                    }
+                    else if (c.DataType == XLDataType.Text) texto = c.GetString();
+                    else throw new InvalidDataException($"{referencia}: código vacío o inválido.");
+                    var codigo = CodigoExcel(texto);
+                    if (codigo.Length == 0 || codigo.Length > 25 || codigo.Any(char.IsControl))
+                        throw new InvalidDataException($"{referencia}: código inválido.");
+                    decimal cantidad;
+                    if (q.DataType == XLDataType.Number)
+                    {
+                        try { cantidad = (decimal)q.GetDouble(); }
+                        catch (OverflowException) { throw new InvalidDataException($"{referencia}: cantidad fuera de rango."); }
+                    }
+                    else if (q.DataType == XLDataType.Text)
+                    {
+                        // Solo separador decimal; no aceptar agrupación ambigua.
+                        var literal = q.GetString().Trim().Replace(',', '.');
+                        if (!decimal.TryParse(literal, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                            CultureInfo.InvariantCulture, out cantidad))
+                            throw new InvalidDataException($"{referencia}: cantidad inválida.");
+                    }
+                    else throw new InvalidDataException($"{referencia}: cantidad vacía o inválida.");
+                    if (cantidad < 0 || cantidad > 9999999999.9999m)
+                        throw new InvalidDataException($"{referencia}: cantidad negativa o fuera de rango.");
+                    cantidad = Math.Round(cantidad, 1, MidpointRounding.AwayFromZero);
+                    if (cantidad > 9999999999.9999m)
+                        throw new InvalidDataException($"{referencia}: cantidad redondeada fuera de rango.");
+                    if (conocidos.TryGetValue(codigo, out var anterior))
+                        throw new InvalidDataException($"Código repetido {codigo}: {anterior} y {referencia}. No se suman automáticamente.");
+                    conocidos.Add(codigo,referencia);
+                    filas.Add(new FilaExcel(codigo,cantidad,referencia));
+                    if (filas.Count > 50000) throw new InvalidDataException("Máximo 50.000 artículos por carga.");
+                }
+            }
+            if (hojasValidas == 0) throw new InvalidDataException($"{nombre}: no contiene datos de verificación.");
+        }
+        if (filas.Count == 0) throw new InvalidDataException("No se encontraron artículos para importar.");
+        return filas;
+    }
+
+    private async Task<List<ArticuloExcel>> CatalogoExcelAsync(CancellationToken ct)
+    {
+        var datos = await _context.INV_ARTICULOs.AsNoTracking()
+            .Select(x => new { x.COD_ARTICULO, x.DESCRIPCION, x.MEDIDA }).ToListAsync(ct);
+        return datos.Select(x => new ArticuloExcel(Normalizar(x.COD_ARTICULO),
+            (x.DESCRIPCION ?? "").Trim(), (x.MEDIDA ?? "").Trim())).ToList();
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [RequestSizeLimit(22L * 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = 22L * 1024 * 1024)]
+    public async Task<IActionResult> CargarVerificacionExcel(int secuencia, List<IFormFile>? archivos,
+        bool reemplazar, CancellationToken cancellationToken)
+    {
+        var acceso = await ObtenerTomaAccesibleAsync(secuencia, false, cancellationToken);
+        if (!acceso.Ok) return BadRequest(new { ok = false, mensaje = acceso.Mensaje });
+        if (Normalizar(acceso.Toma!.ESTADO) != "L" || !RequiereVerificacionExcel(Normalizar(acceso.Toma.TIPO)))
+            return BadRequest(new { ok = false, mensaje = "Solo las tomas tipo 3 o 4 en estado L admiten verificación Excel." });
+        List<FilaExcel> filas;
+        try { filas = LeerVerificacion(archivos ?? new List<IFormFile>(), cancellationToken); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception e)
+        {
+            return BadRequest(new { ok = false, mensaje = e is InvalidDataException ? e.Message :
+                "No se pudo leer el archivo Excel. Guárdelo como .xlsx y revise los datos." });
+        }
+
+        await using var tx = await _context.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted,cancellationToken);
+        try
+        {
+            if (!await BloquearEncabezadoExcelAsync(secuencia,cancellationToken))
+                return BadRequest(new { ok = false, mensaje = "No existe la toma." });
+            var validacion = await ObtenerTomaAccesibleAsync(secuencia,true,cancellationToken);
+            if (!validacion.Ok) return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
+            var toma = validacion.Toma!;
+            var tipo = Normalizar(toma.TIPO);
+            if (Normalizar(toma.ESTADO) != "L" || !RequiereVerificacionExcel(tipo))
+                return BadRequest(new { ok = false, mensaje = "La toma ya no permite cargar la verificación." });
+
+            var resumen = await ObtenerResumenConteosAsync(toma,cancellationToken);
+            if (!resumen.Conteo1Completo || (tipo == "3" && !resumen.Conteo2Completo))
+                return BadRequest(new { ok = false, mensaje = "Complete y sincronice los conteos requeridos antes de cargar la verificación." });
+
+            var catalogo = (await CatalogoExcelAsync(cancellationToken))
+                .GroupBy(x => CodigoExcel(x.Codigo)).ToDictionary(g => g.Key, g => g.ToList());
+            var resueltos = new List<(ArticuloExcel Articulo,decimal Cantidad)>();
+            var errores = new List<string>();
+            foreach (var fila in filas)
+            {
+                if (!catalogo.TryGetValue(fila.Codigo,out var candidatos) || candidatos.Count != 1)
+                {
+                    errores.Add($"{fila.Codigo}: {(candidatos == null ? "no existe en INV_ARTICULO" : "código ambiguo tras quitar ceros")} ({fila.Referencia})");
+                    continue;
+                }
+                resueltos.Add((candidatos[0],fila.Cantidad));
+            }
+            if (errores.Count > 0)
+                return BadRequest(new { ok = false, mensaje = $"Se encontraron {errores.Count} códigos sin correspondencia única. No se guardó ninguna cantidad.",
+                    detalle = string.Join(" | ",errores.Take(25)), errores });
+
+            var detalles = await _context.INV_DETTOMAFIs.Where(x =>
+                x.SECUENCIA == secuencia && x.COD_LOTE == LotePredeterminado).ToListAsync(cancellationToken);
+            if (detalles.Any(x => x.CONTEO3.HasValue) && !reemplazar)
+                return Conflict(new { ok = false, mensaje = "Ya hay una verificación. Confirme el reemplazo completo." });
+
+            // Se reemplaza la etapa completa, nunca Conteo 1/2, costo, existencia,
+            // origen ni batch. El importe global se escribe una sola vez por artículo.
+            foreach (var d in detalles) d.CONTEO3 = null;
+            var reservados = detalles.Where(x => Normalizar(x.LOCALIZA) == LotePredeterminado)
+                .GroupBy(x => Normalizar(x.COD_ARTICULO)).ToDictionary(g => g.Key,g => g.ToList());
+            foreach (var (articulo,cantidad) in resueltos)
+            {
+                INV_DETTOMAFI detalle;
+                if (reservados.TryGetValue(articulo.Codigo,out var existentes))
+                {
+                    if (existentes.Count != 1)
+                        throw new InvalidDataException($"Existen varias filas reservadas para {articulo.Codigo}.");
+                    detalle = existentes[0];
+                }
+                else
+                {
+                    detalle = new INV_DETTOMAFI {
+                        SECUENCIA=secuencia, COD_LOTE=LotePredeterminado,
+                        COD_ARTICULO=articulo.Codigo, LOCALIZA=LotePredeterminado,
+                        CAN_EXISTE=0, COSTO=0, LOCAL1="S", REPLICA1="S"
+                    };
+                    _context.INV_DETTOMAFIs.Add(detalle);
+                }
+                detalle.CONTEO3 = cantidad;
+            }
+            await _context.SaveChangesAsync(cancellationToken);
+            resumen = await ObtenerResumenConteosAsync(toma,cancellationToken);
+            await tx.CommitAsync(cancellationToken);
+            return Json(new { ok = true, mensaje = $"Verificación guardada: {resueltos.Count} artículos.",
+                toma = CrearRespuestaConsulta(toma,validacion.Bodega!,resumen) });
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception e)
+        {
+            await tx.RollbackAsync(cancellationToken);
+            _context.ChangeTracker.Clear();
+            return StatusCode(500,new { ok = false, mensaje = "No se guardó la verificación.", detalle = e.GetBaseException().Message });
+        }
+    }
+
+    private static decimal? TotalCompleto(IEnumerable<decimal?> valores)
+    {
+        var lista = valores.ToList();
+        return lista.Count > 0 && lista.All(x => x >= 0) ? lista.Sum(x => x!.Value) : null;
+    }
+
+    private async Task<List<ComparacionExcel>> CompararExcelAsync(INV_TOMAFI toma,CancellationToken ct)
+    {
+        var tipo = Normalizar(toma.TIPO);
+        var usa2 = tipo is "2" or "3";
+        var usa3 = RequiereVerificacionExcel(tipo);
+        var detalles = await _context.INV_DETTOMAFIs.AsNoTracking()
+            .Where(x => x.SECUENCIA == toma.SECUENCIA && x.COD_LOTE == LotePredeterminado)
+            .Select(x => new { x.COD_ARTICULO,x.LOCALIZA,x.CONTEO1,x.CONTEO2,x.CONTEO3 }).ToListAsync(ct);
+        var activos = detalles.Where(x => Normalizar(x.LOCALIZA) != LotePredeterminado ||
+            (usa3 && x.CONTEO3.HasValue)).ToList();
+        var cargada = usa3 && activos.Any(x => Normalizar(x.LOCALIZA) == LotePredeterminado && x.CONTEO3 >= 0);
+        var catalogo = (await CatalogoExcelAsync(ct)).GroupBy(x => x.Codigo).ToDictionary(g => g.Key,g => g.First());
+        return activos.GroupBy(x => Normalizar(x.COD_ARTICULO)).OrderBy(g => g.Key).Select(g =>
+        {
+            var fisicos = g.Where(x => Normalizar(x.LOCALIZA) != LotePredeterminado).ToList();
+            var verificacion = g.Where(x => Normalizar(x.LOCALIZA) == LotePredeterminado && x.CONTEO3.HasValue).ToList();
+            var c1 = TotalCompleto(fisicos.Select(x => x.CONTEO1));
+            var c2 = usa2 ? TotalCompleto(fisicos.Select(x => x.CONTEO2)) : null;
+            var c3 = usa3 ? TotalCompleto(verificacion.Select(x => x.CONTEO3)) : null;
+            var diferencia = (usa2 && (!c1.HasValue || !c2.HasValue || c1 != c2))
+                || (cargada && (!c1.HasValue || !c3.HasValue || c1 != c3 ||
+                    (usa2 && (!c2.HasValue || c2 != c3))));
+            catalogo.TryGetValue(g.Key,out var articulo);
+            return new ComparacionExcel(g.Key,articulo?.Descripcion ?? "",articulo?.Medida ?? "",
+                c1,c2,c3,diferencia);
+        }).ToList();
+    }
+
+    [HttpGet]
+    [ResponseCache(NoStore=true, Location=ResponseCacheLocation.None)]
+    public async Task<IActionResult> DiferenciasExcel(int secuencia,CancellationToken cancellationToken)
+    {
+        var validacion = await ObtenerTomaAccesibleAsync(secuencia,false,cancellationToken);
+        if (!validacion.Ok) return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
+        var toma = validacion.Toma!;
+        var filas = await CompararExcelAsync(toma,cancellationToken);
+        var resumen = await ObtenerResumenConteosAsync(toma,cancellationToken);
+        return Json(new { ok = true, totalArticulos = filas.Count,
+            verificacionCargada = resumen.VerificacionCargada,
+            requiereConteo2 = Normalizar(toma.TIPO) is "2" or "3",
+            requiereVerificacion = RequiereVerificacionExcel(Normalizar(toma.TIPO)),
+            filas = filas.Where(x => x.Diferente).ToList() });
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> DescargarConteoExcel(int secuencia,string? etapa,CancellationToken cancellationToken)
+    {
+        var validacion = await ObtenerTomaAccesibleAsync(secuencia,false,cancellationToken);
+        if (!validacion.Ok) return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
+        var toma = validacion.Toma!;
+        var tipo = Normalizar(toma.TIPO);
+        var modo = Normalizar(etapa);
+        if (modo is not ("1" or "2" or "3") ||
+            (modo == "2" && tipo is not ("2" or "3")) ||
+            (modo == "3" && !RequiereVerificacionExcel(tipo)))
+            return BadRequest(new { ok = false, mensaje = "La etapa seleccionada no corresponde a esta toma." });
+        var filas = await CompararExcelAsync(toma,cancellationToken);
+        using var libro = new XLWorkbook();
+        var hoja = libro.Worksheets.Add("Inventario");
+        hoja.Cell(1,1).Value="CODIGO"; hoja.Cell(1,2).Value="DESCRIPCION";
+        hoja.Cell(1,3).Value="CANTIDAD"; hoja.Cell(1,4).Value="UNIDAD DE MEDIDA";
+        var encabezado = hoja.Range(1,1,1,4);
+        encabezado.Style.Font.Bold=true;
+        encabezado.Style.Font.FontColor=XLColor.White;
+        encabezado.Style.Fill.BackgroundColor=XLColor.DarkRed;
+        hoja.Column(1).Style.NumberFormat.Format="@";
+        hoja.Column(3).Style.NumberFormat.Format="0.####";
+        var i=2;
+        foreach (var fila in filas)
+        {
+            var cantidad = modo=="1"?fila.Conteo1:modo=="2"?fila.Conteo2:fila.Verificacion;
+            if (!cantidad.HasValue) continue;
+            hoja.Cell(i,1).Value=CodigoExportado(fila.Codigo);
+            hoja.Cell(i,2).Value=fila.Descripcion;
+            hoja.Cell(i,3).Value=(double)cantidad.Value;
+            hoja.Cell(i,4).Value=fila.Medida;
+            i++;
+        }
+        hoja.Column(1).Width=22; hoja.Column(2).Width=58;
+        hoja.Column(3).Width=18; hoja.Column(4).Width=23;
+        hoja.SheetView.FreezeRows(1);
+        if (i>2) hoja.Range(1,1,i-1,4).SetAutoFilter();
+        using var memoria = new MemoryStream();
+        libro.SaveAs(memoria);
+        return File(memoria.ToArray(),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            $"Toma-{secuencia}-Conteo-{modo}.xlsx");
+    }
+}

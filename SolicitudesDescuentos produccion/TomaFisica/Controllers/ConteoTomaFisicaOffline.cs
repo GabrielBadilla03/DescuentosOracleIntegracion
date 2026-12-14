@@ -242,7 +242,7 @@ WHERE ID_OPERACION = :id";
 
             if (estadoToma != "L" || tipoToma == "D" ||
                 (modo == "2" && tipoToma != "2" && tipoToma != "3") ||
-                (modo == "3" && tipoToma != "3"))
+                modo == "3")
                 return Conflict(new { ok = false, mensaje = "La toma cambió de estado o ya no admite esta etapa. Revisión necesaria." });
 
             var validacion = await ObtenerTomaValidaAsync(operacion.Secuencia, modo, cancellationToken);

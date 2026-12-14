@@ -52,7 +52,7 @@
     <h2>2. Seleccionar toma</h2>
     <div id="opcionesServidor" hidden>
       <label for="etapaIis">Etapa</label>
-      <select id="etapaIis"><option value="1">Conteo 1</option><option value="2">Conteo 2</option><option value="3">Verificación</option></select>
+      <select id="etapaIis"><option value="1">Conteo 1</option><option value="2">Conteo 2</option></select>
       <label for="consecutivoIis">Consecutivo de toma física</label>
       <div class="busqueda-toma">
         <input id="consecutivoIis" inputmode="numeric" maxlength="10" placeholder="Digite el consecutivo" autocomplete="off">
@@ -70,7 +70,7 @@
     <div class="modo-ventanas" role="group" aria-label="Etapa de la toma">
       <button type="button" class="boton principal" data-etapa="1">Conteo 1</button>
       <button type="button" class="boton secundario" data-etapa="2">Conteo 2</button>
-      <button type="button" class="boton secundario" data-etapa="3">Verificación</button>
+      
     </div>
     <label for="consecutivoPreparada">Consecutivo de toma preparada</label>
     <div class="busqueda-toma">
@@ -83,7 +83,7 @@
     <button type="button" id="abrirTomaLocal" class="boton principal ancho">Continuar conteo offline</button>
     <div class="estadoconexion"><span id="conexion" class="estado">Comprobando...</span>
       <span id="fechaPreparacion"></span></div>
-    <p class="nota">Conteo 2 y Verificación requieren descargar una preparación nueva después de sincronizar la etapa anterior.</p>
+    <p class="nota">Conteo 2 requiere descargar una preparación nueva después de sincronizar Conteo 1. La verificación se carga por Excel en la web (Crear / Aplicar toma física).</p>
   </section>
 
   <!-- PASOS 3 y 4: distribución de la vista web ConteoTomaFisica/Index. -->

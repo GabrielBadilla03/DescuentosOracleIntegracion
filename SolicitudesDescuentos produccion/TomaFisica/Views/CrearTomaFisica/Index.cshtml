@@ -325,7 +325,8 @@
                             <select id="tipo" name="tipo" class="form-select" required>
                                 <option value="1">1 - Un conteo</option>
                                 <option value="2">2 - Dos conteos</option>
-                                <option value="3">3 - Dos conteos + verificación</option>
+                                <option value="3">3 - Dos conteos + verificación Excel</option>
+                                <option value="4">4 - Un conteo + verificación Excel</option>
                             </select>
                         </div>
 
@@ -456,6 +457,44 @@
                     </div>
                 </div>
 
+                <div id="panelVerificacionExcel" class="border rounded p-3 mt-3 d-none-forzada">
+                    <div class="fw-bold">Verificación por Excel (Conteo 3)</div>
+                    <p class="small text-muted mb-2">Cargue el inventario de la bodega: CODIGO y EXISTENCIA o CANTIDAD. Se quitan los ceros iniciales y se redondea a un decimal. No se modifica Conteo 1 ni Conteo 2.</p>
+                    <label for="archivoVerificacion" class="dato-auto-label">Archivo(s) .xlsx de esta toma</label>
+                    <input id="archivoVerificacion" class="form-control" type="file" accept=".xlsx" multiple />
+                    <div class="form-check mt-2">
+                        <input id="reemplazarVerificacion" type="checkbox" class="form-check-input" />
+                        <label for="reemplazarVerificacion" class="form-check-label small">Confirmo reemplazar toda la verificación anterior (si existe).</label>
+                    </div>
+                    <button id="btnCargarVerificacion" type="button" class="btn btn-danger mt-2">Cargar verificación</button>
+                    <div id="mensajeVerificacion" class="mensaje" role="status"></div>
+                </div>
+                <div class="border rounded p-3 mt-3">
+                    <div class="fw-bold mb-2">Exportar conteos a Excel</div>
+                    <div class="d-flex gap-2 flex-wrap">
+                        <select id="etapaExportar" class="form-select" style="max-width:240px" aria-label="Etapa a exportar">
+                            <option value="1">Conteo 1</option>
+                            <option value="2">Conteo 2</option>
+                            <option value="3">Verificación Excel</option>
+                        </select>
+                        <button id="btnExportarExcel" type="button" class="btn btn-outline-success">Descargar Excel</button>
+                    </div>
+                    <div class="small text-muted mt-1">Código, descripción, cantidad y unidad de medida. Códigos rellenados a 9 caracteres; los mayores se conservan completos.</div>
+                </div>
+                <div id="panelDiferencias" class="border rounded p-3 mt-3">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div class="fw-bold">Diferencias por artículo</div>
+                        <button id="btnDiferencias" type="button" class="btn btn-outline-danger btn-sm">Actualizar diferencias</button>
+                    </div>
+                    <div class="small text-muted mt-1">Totales por artículo de todas las localizaciones. Solo se muestran diferencias y cantidades pendientes; un cero real no equivale a pendiente.</div>
+                    <div id="mensajeDiferencias" class="mensaje" role="status"></div>
+                    <div class="table-responsive mt-2" style="max-height:65vh;overflow:auto">
+                        <table class="table table-sm table-striped align-middle mb-0">
+                            <thead class="table-light"><tr><th>Código</th><th>Descripción</th><th>Unidad</th><th class="text-end">Conteo 1</th><th id="difHead2" class="text-end">Conteo 2</th><th id="difHead3" class="text-end">Verificación</th></tr></thead>
+                            <tbody id="filasDiferencias"></tbody>
+                        </table>
+                    </div>
+                </div>
                 <div id="resumenAplicacion" class="aplicacion-resumen"></div>
                 <div id="mensajeAplicar" class="mensaje"></div>
 
@@ -482,6 +521,9 @@
     const urlListar = '@Url.Action("ListarTomasConsulta", "CrearTomaFisica")';
     const urlCargar = '@Url.Action("CargarTomaConsulta", "CrearTomaFisica")';
     const urlAplicar = '@Url.Action("AplicarToma", "CrearTomaFisica")';
+    const urlVerificacion = '@Url.Action("CargarVerificacionExcel", "CrearTomaFisica")';
+    const urlDiferencias = '@Url.Action("DiferenciasExcel", "CrearTomaFisica")';
+    const urlExportar = '@Url.Action("DescargarConteoExcel", "CrearTomaFisica")';
 
     const token = document.querySelector('#formToken input[name="__RequestVerificationToken"]')?.value ?? '';
 
@@ -508,6 +550,8 @@
     const detalleConsulta = document.getElementById('detalleConsulta');
     const btnAplicarToma = document.getElementById('btnAplicarToma');
     const mensajeAplicar = document.getElementById('mensajeAplicar');
+    const porId = id => document.getElementById(id);
+    let cargandoExcel = false, versionDiferencias = 0, ultimaToma = null, aplicando = false;
     const resumenAplicacion = document.getElementById('resumenAplicacion');
 
     let secuenciaConsulta = 0;
@@ -744,6 +788,17 @@
 
     function renderizarDetalle(toma) {
         secuenciaConsulta = Number.parseInt(toma.secuencia, 10) || 0;
+        ultimaToma = toma;
+        const panelExcel=porId('panelVerificacionExcel');
+        panelExcel.classList.toggle('d-none-forzada',toma.requiereVerificacion!==true || toma.estado==='A');
+        porId('btnCargarVerificacion').disabled=cargandoExcel || aplicando || toma.estado!=='L' || !toma.conteo1Completo ||
+            (toma.requiereConteo2 && !toma.conteo2Completo);
+        porId('etapaExportar').querySelector('[value="2"]').disabled=!toma.requiereConteo2;
+        porId('etapaExportar').querySelector('[value="3"]').disabled=!toma.requiereVerificacion || !toma.verificacionCargada;
+        if (porId('etapaExportar').selectedOptions[0]?.disabled) porId('etapaExportar').value='1';
+        porId('difHead2').hidden=!toma.requiereConteo2;
+        porId('difHead3').hidden=!toma.requiereVerificacion;
+        void cargarDiferencias();
 
         document.getElementById('detSecuencia').textContent = toma.secuencia ?? '';
         document.getElementById('detCia').textContent = toma.codCia ?? '';
@@ -778,13 +833,13 @@
         document.getElementById('detConteo2').textContent =
             textoEtapa(
                 2,
-                requeridos >= 2,
+                toma.requiereConteo2 === true,
                 toma.conteo2Completo === true);
 
         document.getElementById('detConteo3').textContent =
             textoEtapa(
-                3,
-                requeridos >= 3,
+                toma.requiereConteo2 ? 3 : 2,
+                toma.requiereVerificacion === true,
                 toma.conteo3Completo === true);
 
         document.getElementById('detRequerido').textContent =
@@ -794,12 +849,19 @@
 
         pintarEstado(toma.estado, toma.estadoDescripcion);
         resumenAplicacion.textContent = toma.motivoAplicacion ?? '';
-        btnAplicarToma.disabled = toma.puedeAplicar !== true;
+        btnAplicarToma.disabled = toma.puedeAplicar !== true || cargandoExcel || aplicando;
         detalleConsulta.classList.remove('d-none-forzada');
     }
 
     async function cargarTomaConsulta() {
         const secuencia = Number.parseInt(selectConsulta.value, 10);
+        ++versionDiferencias;
+        ultimaToma=null;
+        secuenciaConsulta=0;
+        porId('archivoVerificacion').value='';
+        porId('reemplazarVerificacion').checked=false;
+        mostrarMensaje(porId('mensajeVerificacion'),'');
+        porId('filasDiferencias').replaceChildren();
 
         if (!Number.isFinite(secuencia) || secuencia <= 0) {
             detalleConsulta.classList.add('d-none-forzada');
@@ -820,22 +882,105 @@
                 throw new Error(errorServidor(data, 'No fue posible cargar la toma.'));
             }
 
+            if (Number.parseInt(selectConsulta.value,10)!==secuencia) return;
             renderizarDetalle(data.toma ?? {});
         }
         catch (error) {
+            if (Number.parseInt(selectConsulta.value,10)!==secuencia) return;
             secuenciaConsulta = 0;
             mostrarMensaje(mensajeConsulta, error?.message ?? 'No fue posible cargar la toma.', 'error');
         }
     }
 
+    async function cargarDiferencias() {
+        if (!secuenciaConsulta || !ultimaToma) return;
+        const secuencia=secuenciaConsulta, version=++versionDiferencias;
+        const cuerpo=porId('filasDiferencias'), aviso=porId('mensajeDiferencias');
+        cuerpo.replaceChildren(); mostrarMensaje(aviso,'Consultando diferencias...','info');
+        try {
+            const response=await fetch(urlDiferencias+'?secuencia='+encodeURIComponent(secuencia),{headers:{Accept:'application/json'},cache:'no-store'});
+            const data=await leerJson(response);
+            if(version!==versionDiferencias||secuencia!==secuenciaConsulta) return;
+            if(!response.ok||data?.ok!==true) throw new Error(errorServidor(data,'No fue posible consultar diferencias.'));
+            const fragmento=document.createDocumentFragment();
+            for(const fila of data.filas??[]) {
+                const tr=document.createElement('tr');
+                const cantidades=[fila.conteo1,fila.conteo2,fila.verificacion];
+                const visibles=[true,data.requiereConteo2,data.requiereVerificacion];
+                for(const valor of [fila.codigo,fila.descripcion,fila.medida]) {
+                    const td=document.createElement('td');td.textContent=valor??'';tr.append(td);
+                }
+                cantidades.forEach((valor,i)=>{
+                    const td=document.createElement('td');td.className='text-end';
+                    td.hidden=!visibles[i];
+                    td.textContent=valor==null?(i===2&&!data.verificacionCargada?'Sin cargar':'Pendiente'):String(valor);
+                    if(valor==null||cantidades.some((q,j)=>j!==i&&visibles[j]&&(j!==2||data.verificacionCargada)&&q!==valor))
+                        td.classList.add('text-danger','fw-bold');
+                    tr.append(td);
+                });
+                fragmento.append(tr);
+            }
+            cuerpo.replaceChildren(fragmento);
+            const n=data.filas?.length??0;
+            mostrarMensaje(aviso,n+' artículos con diferencias de '+(data.totalArticulos??0)+
+                (data.requiereVerificacion&&!data.verificacionCargada?' · Verificación Excel pendiente.':''),n?'info':'ok');
+        } catch(e) {
+            if(version===versionDiferencias) mostrarMensaje(aviso,e.message,'error');
+        }
+    }
+    async function cargarVerificacion() {
+        if(cargandoExcel||aplicando||!secuenciaConsulta||!ultimaToma) return;
+        const secuencia=secuenciaConsulta;
+        const archivos=porId('archivoVerificacion').files;
+        const reemplazar=porId('reemplazarVerificacion').checked;
+        const aviso=porId('mensajeVerificacion');
+        if(!archivos.length) {mostrarMensaje(aviso,'Seleccione el Excel de verificación.','error');return;}
+        if(ultimaToma.verificacionCargada&&!reemplazar) {mostrarMensaje(aviso,'Confirme el reemplazo de la verificación anterior.','error');return;}
+        if(!window.confirm('¿Cargar verificación para la toma '+secuencia+'? '+(reemplazar?'Se reemplazará la verificación anterior.':'')+' No se modificarán Conteo 1 ni Conteo 2.'))return;
+        const body=new FormData();
+        body.append('__RequestVerificationToken',token);body.append('secuencia',String(secuencia));
+        body.append('reemplazar',String(reemplazar));
+        for(const archivo of archivos) body.append('archivos',archivo);
+        cargandoExcel=true;porId('btnCargarVerificacion').disabled=true;
+        btnAplicarToma.disabled=true;selectConsulta.disabled=true;
+        mostrarMensaje(aviso,'Validando y guardando Excel...','info');
+        try {
+            const response=await fetch(urlVerificacion,{method:'POST',body,headers:{Accept:'application/json'}});
+            const data=await leerJson(response);
+            if(!response.ok||data?.ok!==true) throw new Error(errorServidor(data,'No se pudo importar la verificación.'));
+            if(secuencia!==secuenciaConsulta)return;
+            porId('archivoVerificacion').value='';porId('reemplazarVerificacion').checked=false;
+            renderizarDetalle(data.toma);
+            mostrarMensaje(aviso,data.mensaje,'ok');
+        } catch(e) {
+            if(secuencia===secuenciaConsulta) mostrarMensaje(aviso,e.message,'error');
+        } finally {
+            cargandoExcel=false;selectConsulta.disabled=false;
+            if(ultimaToma&&secuenciaConsulta===secuencia){
+                porId('btnCargarVerificacion').disabled=ultimaToma.estado!=='L'||!ultimaToma.conteo1Completo||
+                    (ultimaToma.requiereConteo2&&!ultimaToma.conteo2Completo);
+                btnAplicarToma.disabled=ultimaToma.puedeAplicar!==true;
+            }
+        }
+    }
+    porId('btnCargarVerificacion').addEventListener('click',cargarVerificacion);
+    porId('btnDiferencias').addEventListener('click',cargarDiferencias);
+    porId('btnExportarExcel').addEventListener('click',()=>{
+        if(!secuenciaConsulta)return;
+        window.location.href=urlExportar+'?secuencia='+encodeURIComponent(secuenciaConsulta)+'&etapa='+encodeURIComponent(porId('etapaExportar').value);
+    });
+
     async function aplicarToma() {
-        if (!secuenciaConsulta || btnAplicarToma.disabled) return;
+        if (!secuenciaConsulta || btnAplicarToma.disabled || cargandoExcel || aplicando) return;
 
         if (!window.confirm(
             `¿Aplicar la toma física ${secuenciaConsulta}? Después quedará en estado A - Aplicada.`)) {
             return;
         }
 
+        aplicando=true;
+        selectConsulta.disabled=true;
+        porId('btnCargarVerificacion').disabled=true;
         btnAplicarToma.disabled = true;
         btnAplicarToma.textContent = 'Aplicando...';
         mostrarMensaje(mensajeAplicar, 'Validando conteos...', 'info');
@@ -869,7 +1014,14 @@
             mostrarMensaje(mensajeAplicar, error?.message ?? 'No fue posible aplicar la toma.', 'error');
         }
         finally {
+            aplicando=false;
+            selectConsulta.disabled=false;
             btnAplicarToma.textContent = 'Aplicar toma física';
+            if(ultimaToma) {
+                btnAplicarToma.disabled=ultimaToma.puedeAplicar!==true;
+                porId('btnCargarVerificacion').disabled=ultimaToma.estado!=='L'||!ultimaToma.conteo1Completo||
+                    (ultimaToma.requiereConteo2&&!ultimaToma.conteo2Completo);
+            }
         }
     }
 

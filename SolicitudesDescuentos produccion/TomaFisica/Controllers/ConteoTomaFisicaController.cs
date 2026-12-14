@@ -59,7 +59,7 @@ public partial class ConteoTomaFisicaController : Controller
         if (modoKey == "2")
             query = query.Where(x => x.TIPO.Trim().ToUpper() == "2" || x.TIPO.Trim().ToUpper() == "3");
         if (modoKey == "3")
-            query = query.Where(x => x.TIPO.Trim().ToUpper() == "3");
+            return Json(new { ok = true, tomas = Array.Empty<object>(), mensaje = "La verificación se carga por Excel en Crear / Aplicar toma física." });
 
         var tomasDb = await query.OrderByDescending(x => x.SECUENCIA)
             .Select(x => new { x.SECUENCIA, x.COD_BODEGA, x.FEC_MOVTO, x.ESTADO, x.TIPO, x.OBSERVACION })
@@ -597,8 +597,8 @@ public partial class ConteoTomaFisicaController : Controller
             return TomaValidacionResult.Fallo("La toma tipo D (conteo dinámico) no puede modificarse desde esta pantalla.");
         if (modoKey == "2" && tipo != "2" && tipo != "3")
             return TomaValidacionResult.Fallo("Esta toma no admite Conteo 2.");
-        if (modoKey == "3" && tipo != "3")
-            return TomaValidacionResult.Fallo("Esta toma no admite Verificación.");
+        if (modoKey == "3")
+            return TomaValidacionResult.Fallo("La verificación se carga por Excel en Crear / Aplicar toma física.");
         return TomaValidacionResult.Exito(toma, bodega, modoKey);
     }
 
