@@ -1,0 +1,14 @@
+{
+  "version": "1.0",
+  "defaultProvider": "jsdelivr",
+  "libraries": [
+    {
+      "library": "@zxing/browser@0.1.5",
+      "destination": "wwwroot/lib/zxing/",
+      "files": [
+        "umd/zxing-browser.min.js",
+        "LICENSE"
+      ]
+    }
+  ]
+}

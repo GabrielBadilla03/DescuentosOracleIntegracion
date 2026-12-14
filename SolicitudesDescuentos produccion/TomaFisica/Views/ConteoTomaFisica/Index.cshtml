@@ -46,6 +46,13 @@
     .campo-invalido { border-color: #dc3545 !important; background: #fff5f5 !important; }
     .campo-valido { border-color: #198754 !important; }
     .d-none-forzada { display: none !important; }
+    .toma-camara-etiqueta { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:3px; margin-bottom:3px; }
+    .toma-camara-etiqueta .campo-label { margin:0; }
+    .toma-camara-boton { min-height:32px; padding:3px 7px; font-size:.75rem; font-weight:700; white-space:nowrap; }
+    .toma-camara-dialog { width:min(96vw,560px); max-height:94vh; border:0; border-radius:8px; padding:12px; background:#181818; color:white; }
+    .toma-camara-dialog::backdrop { background:rgba(0,0,0,.75); }
+    .toma-camara-dialog video { width:100%; max-height:56vh; object-fit:contain; background:#000; border-radius:5px; }
+    .toma-camara-dialog .toma-camara-acciones { display:flex; gap:8px; justify-content:space-between; flex-wrap:wrap; margin-top:8px; }
     @@media(max-width:767.98px) {
         .toma-page { padding: 0 1px; margin-bottom: 12px; }
         .toma-card .card-body { padding: 8px 5px; }
@@ -173,6 +180,8 @@
 </div>
 
 @section Scripts {
+<script src="~/lib/zxing/umd/zxing-browser.min.js" asp-append-version="true"></script>
+<script src="~/js/toma-web-camara.js" asp-append-version="true"></script>
 <script>
 (() => {
     const urlListarTomas = '@Url.Action("ListarTomas", "ConteoTomaFisica")';
@@ -196,7 +205,7 @@
     const consultaLocaliza = $('consultaLocaliza'), consultaCodigo = $('consultaCodigo');
     const botonesModo = [...document.querySelectorAll('[data-modo]')];
     let modo = '1', secuencia = 0, articuloResuelto = '', guardando = false, totalGuardados = 0;
-    let temporizadorAutoGuardar = null;
+    let temporizadorAutoGuardar = null, escaneandoCamara = false;
     let origenesDisponibles = [];
     let localizacionConfirmada = '', validacionEnCurso = null, numeroSolicitudLoc = 0;
     let versionToma = 0;
@@ -459,7 +468,7 @@
     function programarAutoGuardado() {
         if (temporizadorAutoGuardar) clearTimeout(temporizadorAutoGuardar);
         temporizadorAutoGuardar = null;
-        if (!secuencia || !articuloResuelto || guardando || !cantidad.value.trim()) return;
+        if (!secuencia || !articuloResuelto || guardando || escaneandoCamara || !cantidad.value.trim()) return;
         if (modo === '1' && !origen.value.trim()) return;
         // Dejar tiempo para digitar un batch opcional. Vacío se confirma con Enter o Guardar.
         if (!batch.value.trim()) return;
@@ -467,14 +476,14 @@
         temporizadorAutoGuardar = setTimeout(() => {
             temporizadorAutoGuardar = null;
             if (secuencia !== tomaActual || modo !== modoActual ||
-                articuloResuelto !== articuloActual || guardando ||
+                articuloResuelto !== articuloActual || guardando || escaneandoCamara ||
                 document.activeElement === batch) return;
             void guardarConteo();
         }, 800);
     }
 
     async function guardarConteo() {
-        if (guardando) return;
+        if (guardando || escaneandoCamara) return;
         if (!secuencia) {
             mensaje(mensajeCaptura, 'Seleccione una toma física.', 'error'); return;
         }
@@ -762,6 +771,65 @@
     consultaCodigo.addEventListener('keydown', event => {
         if (event.key === 'Enter') { event.preventDefault(); void consultarConteos(); }
     });
+    // Cámara del navegador: solo esta vista web. No cambia Windows ni APK.
+    for (const [campo,nombre,esConsulta] of [
+        [localiza,'localización',false], [codigo,'artículo',false], [batch,'batch',false],
+        [consultaLocaliza,'localización',true], [consultaCodigo,'artículo',true]
+    ]) {
+        const etiqueta=campo.parentElement.querySelector('label');
+        if (!etiqueta) continue;
+        const fila=document.createElement('div');
+        fila.className='toma-camara-etiqueta';
+        etiqueta.before(fila); fila.append(etiqueta);
+        const boton=document.createElement('button');
+        boton.type='button'; boton.className='btn btn-outline-danger toma-camara-boton';
+        boton.textContent='Escanear'; boton.setAttribute('aria-label','Escanear '+nombre+' con cámara');
+        fila.append(boton);
+        // No disparar blur del batch al pulsar el botón.
+        boton.addEventListener('pointerdown',e=>e.preventDefault());
+        boton.addEventListener('click',async ()=>{
+            const destino=esConsulta?mensajeConsulta:mensajeCaptura;
+            if (escaneandoCamara || guardando || campo.disabled || codigo.disabled || selectToma.disabled) return;
+            if (!secuencia) { mensaje(destino,'Seleccione una toma física.','error'); return; }
+            if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+                mensaje(destino,'La cámara requiere HTTPS con certificado válido y un navegador compatible. Puede digitar o utilizar el lector físico.','error'); return;
+            }
+            if (!window.TomaWebCamara) {
+                mensaje(destino,'No se cargó el lector de cámara. Actualice la página o digite el código.','error'); return;
+            }
+            clearTimeout(temporizadorAutoGuardar); temporizadorAutoGuardar=null;
+            escaneandoCamara=true; boton.disabled=true;
+            const contexto=()=>JSON.stringify([versionToma,secuencia,modo,localiza.value,codigo.value,
+                cantidad.value,origen.value,batch.value,consultaLocaliza.value,consultaCodigo.value,
+                $('panelConsultar').classList.contains('d-none-forzada')]);
+            let valor;
+            try {
+                if (!esConsulta && campo!==localiza && !(await validarLocalizacion())) return;
+                if (campo===batch && !articuloResuelto) {
+                    mensaje(destino,'Valide primero el artículo.','error'); return;
+                }
+                // Capturar tras normalizar localización, antes de abrir la cámara.
+                const contextoCamara=contexto();
+                valor=await window.TomaWebCamara.escanear('Escanear '+nombre);
+                if (valor===null) return;
+                if (contextoCamara!==contexto() || guardando || campo.disabled) {
+                    mensaje(destino,'Cambió el contexto del conteo. Escanee nuevamente.','error'); return;
+                }
+            } catch(e) {
+                mensaje(destino,e.message||'No se pudo utilizar la cámara.','error'); return;
+            } finally {
+                escaneandoCamara=false; boton.disabled=false;
+            }
+            const max=campo.maxLength>0?campo.maxLength:100;
+            if (typeof valor!=='string'||!valor.trim()||valor.length>max||/[\x00-\x1f\x7f]/.test(valor)) {
+                mensaje(destino,'Código inválido para este campo (máximo '+max+' caracteres).','error'); return;
+            }
+            campo.value=valor;
+            campo.dispatchEvent(new Event('input',{bubbles:true}));
+            // Reutilizar la validación y avance de Enter (batch confirma).
+            campo.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));
+        });
+    }
     ponerModoActivo(); mostrarVentana('capturar'); void cargarListaTomas();
 })();
 </script>
