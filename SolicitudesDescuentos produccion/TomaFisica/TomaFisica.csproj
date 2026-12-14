@@ -26,5 +26,8 @@
   <ItemGroup>
     <Compile Remove="TomaFisica.Local/**/*.cs" />
     <Content Remove="TomaFisica.Local/**" />
+    <Content Remove="TomaFisica.Android/**" />
+    <None Remove="TomaFisica.Android/**" />
+    <Compile Remove="TomaFisica.Android/**" />
   </ItemGroup>
 </Project>

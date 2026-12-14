@@ -46,8 +46,24 @@ namespace TomaFisica.Controllers
             [FromServices] IWebHostEnvironment ambiente,
             [FromServices] ILogger<TomaFisicaController> logger)
         {
-            var carpeta = _configuration["TomaFisica:DescargaLocal:Carpeta"]?.Trim();
-            var nombre = _configuration["TomaFisica:DescargaLocal:NombreArchivo"]?.Trim();
+            return DescargarDistribucion("DescargaLocal", ".zip", "application/zip", ambiente, logger);
+        }
+
+        [HttpGet]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public IActionResult DescargarAppAndroid(
+            [FromServices] IWebHostEnvironment ambiente,
+            [FromServices] ILogger<TomaFisicaController> logger)
+        {
+            return DescargarDistribucion("DescargaAndroid", ".apk",
+                "application/vnd.android.package-archive", ambiente, logger);
+        }
+
+        private IActionResult DescargarDistribucion(string seccion, string extension, string mime,
+            IWebHostEnvironment ambiente, ILogger<TomaFisicaController> logger)
+        {
+            var carpeta = _configuration[$"TomaFisica:{seccion}:Carpeta"]?.Trim();
+            var nombre = _configuration[$"TomaFisica:{seccion}:NombreArchivo"]?.Trim();
 
             IActionResult Avisar(string mensaje)
             {
@@ -59,9 +75,9 @@ namespace TomaFisica.Controllers
                 string.IsNullOrWhiteSpace(nombre) ||
                 nombre.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
                 nombre.Contains('/') || nombre.Contains('\\') ||
-                !string.Equals(Path.GetExtension(nombre), ".zip", StringComparison.OrdinalIgnoreCase))
+                !string.Equals(Path.GetExtension(nombre), extension, StringComparison.OrdinalIgnoreCase))
             {
-                logger.LogWarning("Configuración inválida de TomaFisica:DescargaLocal.");
+                logger.LogWarning("Configuración inválida de TomaFisica:{Seccion}.", seccion);
                 return Avisar("La descarga de la aplicación local no está configurada. Consulte al administrador.");
             }
 
@@ -76,7 +92,7 @@ namespace TomaFisica.Controllers
                 var archivo = new FileStream(ruta, FileMode.Open, FileAccess.Read,
                     FileShare.Read | FileShare.Delete, 64 * 1024, useAsync: true);
 
-                return File(archivo, "application/zip", nombre, enableRangeProcessing: true);
+                return File(archivo, mime, nombre, enableRangeProcessing: true);
             }
             catch (FileNotFoundException)
             {
@@ -88,7 +104,7 @@ namespace TomaFisica.Controllers
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                logger.LogError(ex, "No se pudo abrir el ZIP configurado para TomaFisica.Local.");
+                logger.LogError(ex, "No se pudo abrir el archivo configurado para {Seccion}.", seccion);
                 return Avisar("No se pudo descargar la aplicación local. Inténtelo nuevamente o consulte al administrador.");
             }
         }

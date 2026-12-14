@@ -1,4 +1,4 @@
-/* Canal de comunicación Windows -> localhost -> IIS TOMAFIS -> Oracle.
+/* Canal de comunicación Windows/Android -> transporte local -> IIS TOMAFIS -> Oracle.
  * Sin consultas SQL locales; IndexedDB guarda solo preparaciones de captura y conteos. */
 (() => {
 'use strict';
@@ -113,7 +113,9 @@ $('prepararTomaIis').addEventListener('click',async()=>{
     try {
         const datos=await leer(await api('preparar?secuencia='+secuencia+'&modo='+modo));
         const estado=await leer(await api('estado'));
-        if (norm(estado.usuario)!==norm(datos.usuario))
+        if (norm(estado.usuario)!==norm(datos.usuario) ||
+            (estado.cia && norm(estado.cia)!==norm(datos.cia)) ||
+            (estado.sucursal && norm(estado.sucursal)!==norm(datos.sucursal)))
             throw new Error('La preparación no corresponde al usuario autenticado.');
         const clave=await DB.guardarPreparacion(datos);
         document.dispatchEvent(new CustomEvent('tomafisica:preparada',{detail:{clave}}));
@@ -130,7 +132,9 @@ $('sincronizarIis').addEventListener('click',async()=>{
     const preparada=await DB.obtenerPreparacion(clave);
     if(!preparada) {aviso('No se encontró la preparación.',true);return;}
     const sesion=await api('estado').then(x=>x.json());
-    if(!sesion.ok||norm(sesion.usuario)!==norm(preparada.usuario)) {
+    if(!sesion.ok||norm(sesion.usuario)!==norm(preparada.usuario)||
+        (sesion.cia&&norm(sesion.cia)!==norm(preparada.cia))||
+        (sesion.sucursal&&norm(sesion.sucursal)!==norm(preparada.sucursal))) {
         aviso('Inicie sesión en IIS con el mismo usuario que preparó esta toma.',true);return;
     }
     const pendientes=(await DB.listarConteos(clave))

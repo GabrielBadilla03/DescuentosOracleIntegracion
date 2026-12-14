@@ -3,11 +3,12 @@
     'use strict';
     const $ = id => document.getElementById(id);
     const DB = window.TomaOfflineDB;
-    const esLocal = ['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+    const esAndroid = location.origin === 'https://appassets.androidplatform.net' && !!window.TomaAndroid;
+    const esLocal = esAndroid || ['localhost','127.0.0.1','[::1]'].includes(location.hostname);
     // La captura en la web remota queda prohibida; la única UI de conteos es localhost.
     if (!esLocal) {
         document.querySelectorAll('button,input,select').forEach(x=>x.disabled=true);
-        $('avisoGeneral').textContent = 'Los conteos solo se realizan en TomaFisica.Local (http://localhost:5080).';
+        $('avisoGeneral').textContent = 'Los conteos offline solo se realizan en TomaFisica.Local o TomaFisica.Android.';
         return;
     }
     const base = new URL('../', location.href);
@@ -706,20 +707,27 @@
     }
     async function respaldo(paraSincronizar = false) {
         if (!snapshot) {estado('Primero seleccione una toma preparada.','error');return;}
-        const conteos = await DB.listarConteos(snapshot.clave);
+        const preparada = snapshot;
+        const conteos = await DB.listarConteos(preparada.clave);
         const contenido = {
             version:1,exportadoEn:new Date().toISOString(),
-            preparacion:snapshot, conteos
+            preparacion:preparada, conteos
         };
-        const blob = new Blob([JSON.stringify(contenido,null,2)],{type:'application/json'});
-        const url = URL.createObjectURL(blob);
-        const a=document.createElement('a');
-        a.href=url;
-        a.download='toma-'+snapshot.secuencia+'-conteo-'+snapshot.modo+(paraSincronizar?'-para-sincronizar':'-respaldo')+'.json';
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(()=>URL.revokeObjectURL(url),1000);
+        const nombre='toma-'+preparada.secuencia+'-conteo-'+preparada.modo+(paraSincronizar?'-para-sincronizar':'-respaldo')+'.json';
+        const json=JSON.stringify(contenido,null,2);
+        if (esAndroid) {
+            try { await window.TomaAndroidGuardar(nombre,json); }
+            catch(e) { estado(e.message,'error'); return; }
+        } else {
+            const blob = new Blob([json],{type:'application/json'});
+            const url = URL.createObjectURL(blob);
+            const a=document.createElement('a');
+            a.href=url; a.download=nombre;
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(()=>URL.revokeObjectURL(url),1000);
+        }
         if (paraSincronizar) {
-            await DB.marcarParaEnvio(snapshot.clave,
+            await DB.marcarParaEnvio(preparada.clave,
                 conteos.filter(x=>['pendiente','error','incierto'].includes(x.estado))
                     .map(x=>x.idOperacion));
             await refrescarFilas();

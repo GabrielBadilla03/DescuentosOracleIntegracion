@@ -1,0 +1,77 @@
+plugins {
+    id 'com.android.application'
+}
+
+def servidor = providers.gradleProperty('servidorWeb').orElse('http://190.61.84.124:84/TOMAFIS/').get().trim()
+def uri = new URI(servidor)
+if (!(uri.scheme in ['http','https']) || !uri.host || uri.userInfo || uri.query || uri.fragment)
+    throw new GradleException('servidorWeb debe ser una URL HTTP(S) base de IIS.')
+if (!servidor.endsWith('/')) servidor += '/'
+def versionApp = providers.gradleProperty('versionApp').orElse('1.0.0').get()
+def codigoVersion = providers.gradleProperty('codigoVersion').orElse('1').get().toInteger()
+def firma = ['TOMA_KEYSTORE','TOMA_STORE_PASSWORD','TOMA_KEY_ALIAS','TOMA_KEY_PASSWORD'].collectEntries { [(it): System.getenv(it)] }
+def firmar = firma.values().every { it != null && !it.isEmpty() }
+
+android {
+    namespace 'cr.lanco.tomafisica'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'cr.lanco.tomafisica'
+        minSdk 26
+        targetSdk 35
+        versionCode codigoVersion
+        versionName versionApp
+        buildConfigField 'String', 'SERVIDOR_WEB', groovy.json.JsonOutput.toJson(servidor)
+        manifestPlaceholders = [permitirHttp: (uri.scheme == 'http').toString()]
+    }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        if (firmar) {
+            release {
+                storeFile file(firma.TOMA_KEYSTORE)
+                storePassword firma.TOMA_STORE_PASSWORD
+                keyAlias firma.TOMA_KEY_ALIAS
+                keyPassword firma.TOMA_KEY_PASSWORD
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (firmar) signingConfig signingConfigs.release
+        }
+    }
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/tomaAssets'))
+}
+
+// Una sola fuente de HTML/CSS/JS para Windows y Android.
+def prepararAssets = tasks.register('prepararAssetsToma', Sync) {
+    from('../../wwwroot') {
+        include 'offline/conteos.html', 'offline/conteos.css', 'imagenes/lanco.png',
+            'js/toma-offline-db.js', 'js/toma-offline-ui.js', 'js/toma-local-api.js', 'js/toma-local-pasos.js'
+        filesMatching('offline/conteos.html') {
+            filter { line ->
+                if (line.contains('<meta charset="utf-8">'))
+                    return line + '\n<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; img-src \'self\' data:; connect-src \'self\'; form-action \'none\'; frame-src \'none\'; base-uri \'none\'">'
+                if (line.contains('src="../js/toma-offline-db.js'))
+                    return '<script src="../js/android-transport.js" defer></script>\n' + line
+                return line
+            }
+        }
+    }
+    from('src/main/web') { into 'js' }
+    into(layout.buildDirectory.dir('generated/tomaAssets'))
+}
+tasks.named('preBuild').configure { dependsOn prepararAssets }
+tasks.configureEach {
+    if (name == 'assembleRelease' && !firmar) {
+        doFirst { throw new GradleException('Configure las cuatro variables TOMA_KEYSTORE, TOMA_STORE_PASSWORD, TOMA_KEY_ALIAS, TOMA_KEY_PASSWORD para generar un APK de producción firmado.') }
+    }
+}
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+}
