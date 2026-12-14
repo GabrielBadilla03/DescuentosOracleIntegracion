@@ -168,24 +168,14 @@ public partial class ConteoTomaFisicaController : Controller
             return BadRequest(new { ok = false,
                 mensaje = $"El articulo {articulo.Codigo} debe estar registrado en Conteo 2, en esta misma localizacion, antes de Verificacion." });
 
-        string desOrigen = "";
-        if (detalle?.ORIGEN is byte origenActual)
-        {
-            var origenDb = await _context.INV_ORIGENs.AsNoTracking()
-                .Where(x => x.ORIGEN.HasValue && x.ORIGEN.Value == origenActual)
-                .Select(x => new { x.ORIGEN, x.DESCRIPCION })
-                .FirstOrDefaultAsync(cancellationToken);
-            if (origenDb == null)
-                return BadRequest(new { ok = false, mensaje = $"El origen {origenActual} no existe en INV_ORIGEN." });
-            desOrigen = (origenDb.DESCRIPCION ?? "").Trim();
-        }
+        const string desOrigen = "";
         decimal? conteoActual = validacion.Modo switch
         {
             "1" => detalle?.CONTEO1, "2" => detalle?.CONTEO2,
             "3" => detalle?.CONTEO3, _ => null
         };
         return Json(new { ok = true, codigoArticulo = articulo.Codigo, descripcion = articulo.Descripcion,
-            medida = articulo.Medida, requiereBatch = false,
+            medida = articulo.Medida, multiploCaja = articulo.MultiploCaja, requiereBatch = false,
              cantidadEscaneada = interpretacion.Cantidad,
             existeDetalle = detalle != null, conteoActual,
             conteo1 = detalle?.CONTEO1, conteo2 = detalle?.CONTEO2, conteo3 = detalle?.CONTEO3,
@@ -228,8 +218,8 @@ public partial class ConteoTomaFisicaController : Controller
                 cantidadFinal = interpretacion.Cantidad.Value;
             else
                 return BadRequest(new { ok = false, mensaje = "Debe indicar la cantidad del conteo." });
-            if (cantidadFinal < 0)
-                return BadRequest(new { ok = false, mensaje = "La cantidad no puede ser negativa." });
+            if (cantidadFinal < 0 || cantidadFinal >= 10000000000m || decimal.Round(cantidadFinal,4) != cantidadFinal)
+                return BadRequest(new { ok = false, mensaje = "Cantidad final inválida (máximo 4 decimales)." });
 
             var articulo = await ResolverArticuloAsync(Normalizar(toma.COD_CIA), interpretacion.Codigo!, cancellationToken);
             if (articulo == null)
@@ -261,12 +251,7 @@ public partial class ConteoTomaFisicaController : Controller
 
             // En etapas posteriores se conservan los datos registrados en Conteo 1
             // cuando no se envia un nuevo origen o batch.
-            var origenKey = (origen ?? "").Trim();
-            if (modoKey != "1" && origenKey.Length == 0)
-                origenKey = detalle?.ORIGEN?.ToString(CultureInfo.InvariantCulture) ?? "";
-            if (modoKey == "1" && origenKey.Length == 0)
-                return BadRequest(new { ok = false, mensaje = "El origen es obligatorio en Conteo 1." });
-
+            const string origenKey = "18";
             var origenResult = await ResolverOrigenAsync(origenKey, cancellationToken);
             if (!origenResult.Ok)
                 return BadRequest(new { ok = false, mensaje = origenResult.Mensaje });
@@ -457,9 +442,7 @@ public partial class ConteoTomaFisicaController : Controller
             if (detalle == null)
                 return NotFound(new { ok = false, mensaje = "El detalle de la toma ya no existe." });
 
-            var origenKey = (origen ?? "").Trim();
-            if (detalle.CONTEO1.HasValue && origenKey.Length == 0)
-                return BadRequest(new { ok = false, mensaje = "El origen es obligatorio para registros con Conteo 1." });
+            const string origenKey = "18";
             var origenResult = await ResolverOrigenAsync(origenKey, cancellationToken);
             if (!origenResult.Ok)
                 return BadRequest(new { ok = false, mensaje = origenResult.Mensaje });
@@ -663,12 +646,12 @@ END;";
         var articulo = await _context.INV_ARTICULOs.AsNoTracking()
             .Where(x => x.COD_ARTICULO != null && x.COD_ARTICULO.Trim().ToUpper() == articuloKey)
             .Select(x => new { x.COD_ARTICULO, x.DESCRIPCION, x.MEDIDA,
-                x.REQUIEREBATCH, x.TIPOINVENTARIO }).FirstOrDefaultAsync(ct);
+                x.REQUIEREBATCH, x.TIPOINVENTARIO, x.MULTIPLOCAJA }).FirstOrDefaultAsync(ct);
         if (articulo == null) return null;
         var codigo = (articulo.COD_ARTICULO ?? "").Trim();
         return new ArticuloResuelto { Codigo = codigo, CodigoNormalizado = Normalizar(codigo),
             Descripcion = (articulo.DESCRIPCION ?? "").Trim(),
-            Medida = (articulo.MEDIDA ?? "").Trim() };
+            Medida = (articulo.MEDIDA ?? "").Trim(), MultiploCaja = articulo.MULTIPLOCAJA };
     }
 
     private async Task<OrigenResult> ResolverOrigenAsync(string? origen, CancellationToken ct)
@@ -868,6 +851,7 @@ WHERE SECUENCIA = :secuencia AND COD_LOTE = :lote
         public string CodigoNormalizado { get; init; } = "";
         public string Descripcion { get; init; } = "";
         public string Medida { get; init; } = "";
+        public decimal MultiploCaja { get; init; }
     }
     private sealed record OrigenResult(bool Ok, string Mensaje, byte? Origen, string Descripcion);
     private sealed record BatchResult(bool Ok, string Mensaje, string? Batch, DateTime? Fecha);

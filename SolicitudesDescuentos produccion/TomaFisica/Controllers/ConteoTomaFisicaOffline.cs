@@ -46,12 +46,13 @@ public partial class ConteoTomaFisicaController
 
         var articulosDb = await _context.INV_ARTICULOs.AsNoTracking()
             .Select(x => new { x.COD_ARTICULO, x.DESCRIPCION, x.MEDIDA,
-                x.TIPOINVENTARIO, x.REQUIEREBATCH })
+                x.TIPOINVENTARIO, x.REQUIEREBATCH, x.MULTIPLOCAJA })
             .ToListAsync(cancellationToken);
         var articulos = articulosDb.Select(x => new {
             codigo = Normalizar(x.COD_ARTICULO),
             descripcion = (x.DESCRIPCION ?? "").Trim(),
             medida = (x.MEDIDA ?? "").Trim(),
+            multiploCaja = x.MULTIPLOCAJA,
             requiereBatch = false
         }).Where(x => x.codigo.Length > 0).ToList();
 
@@ -150,6 +151,8 @@ GROUP BY TRIM(R.BATCH), TRIM(R.ARTICULO)";
         public string? Cantidad { get; set; }
         public string? Origen { get; set; }
         public string? Batch { get; set; }
+        public string? TipoOperacion { get; set; }
+        public string? CodigoBarras { get; set; }
     }
 
     // Cada envío es una operación única, no un UPDATE ciego. Si la etapa ya tiene
@@ -164,6 +167,8 @@ GROUP BY TRIM(R.BATCH), TRIM(R.ARTICULO)";
         var usuario = User.FindFirst(ClaimTypes.NameIdentifier)?.Value?.Trim();
         if (string.IsNullOrWhiteSpace(usuario))
             return Unauthorized(new { ok = false, mensaje = "Inicie sesión de nuevo para sincronizar." });
+        if (operacion != null && Normalizar(operacion.TipoOperacion) == "CODBAR")
+            return await RegistrarCodigoBarrasAsync(operacion.Secuencia, operacion.Modo, operacion.CodigoArticulo, operacion.CodigoBarras, cancellationToken);
         if (operacion == null ||
             !Guid.TryParse(operacion.IdOperacion, out var guid) ||
             operacion.Secuencia <= 0 || NormalizarModo(operacion.Modo) == null)
@@ -274,11 +279,7 @@ WHERE ID_OPERACION = :id";
                 return Conflict(new { ok = false, codigo = "CONTEO_EXISTENTE", cantidadRegistrada = actual,
                     mensaje = $"Ya existe un conteo confirmado ({actual.Value.ToString(CultureInfo.InvariantCulture)}) para esta toma, localización, artículo y etapa. Se conserva el primero." });
 
-            var origenKey = origenTexto;
-            if (modo != "1" && origenKey.Length == 0)
-                origenKey = detalle?.ORIGEN?.ToString(CultureInfo.InvariantCulture) ?? "";
-            if (modo == "1" && origenKey.Length == 0)
-                return BadRequest(new { ok = false, mensaje = "El origen es obligatorio para Conteo 1." });
+            const string origenKey = "18";
             var origen = await ResolverOrigenAsync(origenKey, cancellationToken);
             if (!origen.Ok)
                 return Conflict(new { ok = false, mensaje = origen.Mensaje });

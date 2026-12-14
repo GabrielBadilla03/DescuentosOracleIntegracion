@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#b8202b">
 <title>Toma Física · Handheld</title>
-<link rel="stylesheet" href="conteos.css?v=web-conteo-1">
+<link rel="stylesheet" href="conteos.css?v=cajas-10">
 <style>
 /* Estilo mínimo de navegación incluido aquí para evitar botones nativos durante caché vieja. */
 [hidden] { display: none !important; }
@@ -116,7 +116,7 @@
     <div class="toma-card" id="panelCaptura">
       <div class="card-body">
         <div class="cabecera-captura">
-          <span id="instruccionCapturaLocal" class="instruccion">Localización → artículo → cantidad. Origen obligatorio en Conteo 1.</span>
+          <span id="instruccionCapturaLocal" class="instruccion">Localización → artículo → cajas → cantidad final → batch.</span>
           <span id="pendientes" class="badge-guardados">0 pendientes</span>
         </div>
         <nav class="nav-compat" hidden>
@@ -142,12 +142,12 @@
             <div id="metaArticuloLocal" class="meta-articulo"></div>
             <div class="captura-secundaria">
               <div>
-                <label for="cantidad" class="campo-label">Cantidad</label>
-                <input id="cantidad" class="form-control" inputmode="decimal" placeholder="0" required>
+                <label for="cantidad" class="campo-label">Cantidad (cajas)</label>
+                <input id="cantidad" class="form-control" inputmode="decimal" placeholder="0">
               </div>
               <div>
-                <label for="origen" id="labelOrigenLocal" class="campo-label">Origen (obligatorio)</label>
-                <select id="origen" class="form-select"><option value="">Seleccione origen</option></select>
+                <label for="cantidadFinal" class="campo-label">Cantidad final (unidades)</label>
+                <input id="cantidadFinal" class="form-control" inputmode="decimal" placeholder="Calculada / editable">
               </div>
               <div>
                 <label for="batch" id="labelBatchLocal" class="campo-label">Batch (opcional)</label>
@@ -158,6 +158,18 @@
             <button type="submit" id="guardar" class="btn-guardar-web">Guardar conteo</button>
             <div id="mensajeCaptura" class="mensaje" role="status"></div>
           </form>
+          <details class="opciones-avanzadas" id="panelCodigosPendientes">
+            <summary>Códigos de barras nuevos (<span id="totalCodigosPendientes">0</span> pendientes)</summary>
+            <p class="nota">Asocie un código desconocido con un artículo del catálogo. Se guarda sin internet y se envía con los conteos.</p>
+            <label for="nuevoCodigoArticulo" class="campo-label">Código del artículo</label>
+            <input id="nuevoCodigoArticulo" class="form-control text-uppercase" maxlength="25" autocomplete="off" placeholder="Artículo existente">
+            <div id="nuevoArticuloDescripcion" class="nota" role="status"></div>
+            <label for="nuevoCodigoBarras" class="campo-label">Código de barras nuevo</label>
+            <input id="nuevoCodigoBarras" class="form-control" maxlength="25" autocomplete="off" placeholder="Escanee o digite">
+            <button id="guardarCodigoPendiente" type="button" class="boton principal ancho">Guardar código de barras localmente</button>
+            <div id="mensajeCodigoPendiente" class="mensaje" role="status"></div>
+            <div id="listaCodigosPendientes" class="registros"></div>
+          </details>
           <div id="ultimosContenedor" class="ultimos-contenedor" hidden>
             <div class="instruccion">Capturas de esta sesión</div>
             <div id="ultimosLista" class="ultimos-lista"></div>
@@ -212,9 +224,10 @@
 
   <!-- PASO 5: Envío y opciones avanzadas se ven sólo al terminar. -->
   <section class="panel paso" id="pasoSync" data-paso="sync" hidden>
-    <h2>5. Sincronizar conteos</h2>
+    <h2>5. Sincronizar conteos y códigos de barras</h2>
+    <p id="resumenCodigosSync" class="nota"></p>
     <div id="resumen" class="resumen"></div>
-    <p class="nota">Necesita internet para enviar. La web IIS valida cada registro y no sobrescribe conteos existentes.</p>
+    <p class="nota">Necesita internet para enviar. Primero se registran códigos nuevos y luego conteos. IIS no sobrescribe registros existentes.</p>
     <button type="button" id="sincronizarIis" class="boton principal ancho">Sincronizar con IIS</button>
     <button type="button" id="irLoginSync" class="boton secundario ancho">Iniciar sesión / reconectar</button>
     <p id="mensajeSync" class="mensaje" role="status"></p>
@@ -243,9 +256,9 @@
   <button type="button" data-ir="consulta">Consulta</button>
   <button type="button" data-ir="sync">Enviar</button>
 </nav>
-<script src="../js/toma-offline-db.js?v=android-7" defer></script>
-<script src="../js/toma-offline-ui.js?v=camara-8" defer></script>
-<script src="../js/toma-local-api.js?v=android-7" defer></script>
-<script src="../js/toma-local-pasos.js?v=web-conteo-1" defer></script>
+<script src="../js/toma-offline-db.js?v=cajas-10" defer></script>
+<script src="../js/toma-offline-ui.js?v=cajas-10" defer></script>
+<script src="../js/toma-local-api.js?v=cajas-10" defer></script>
+<script src="../js/toma-local-pasos.js?v=cajas-10" defer></script>
 </body>
 </html>

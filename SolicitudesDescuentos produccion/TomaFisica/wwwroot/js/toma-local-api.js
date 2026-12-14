@@ -139,8 +139,23 @@ $('sincronizarIis').addEventListener('click',async()=>{
     }
     const pendientes=(await DB.listarConteos(clave))
         .filter(x=>['pendiente','incierto','error'].includes(x.estado));
-    if(!pendientes.length){aviso('No hay conteos pendientes de sincronizar.');return;}
-    if(!confirm('¿Enviar '+pendientes.length+' conteos al servidor? Los existentes no serán sobrescritos.'))return;
+    const codigosPendientes=(await DB.listarCodigosIdentidad(preparada)).filter(x=>x.estado!=='sincronizado');
+    if(!pendientes.length&&!codigosPendientes.length){aviso('No hay conteos ni códigos pendientes de sincronizar.');return;}
+    if(!confirm('¿Enviar '+pendientes.length+' conteos y '+codigosPendientes.length+' códigos de barras al servidor? No se sobrescriben los existentes.'))return;
+    let codOk=0,codError=0;
+    for(const op of codigosPendientes){
+        try{
+            const respuesta=await api('sincronizar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+                tipoOperacion:'CODBAR',idOperacion:op.idOperacion,secuencia:op.secuencia,modo:op.modo,
+                codigoArticulo:op.codigoArticulo,codigoBarras:op.codigoBarras})});
+            const datos=await respuesta.json().catch(()=>null);
+            if(respuesta.ok&&datos?.ok===true){await DB.estadoCodigoPendiente(op.idOperacion,'sincronizado',datos.mensaje);codOk++;}
+            else{await DB.estadoCodigoPendiente(op.idOperacion,respuesta.status===409?'conflicto':respuesta.status===400?'error':'incierto',datos?.mensaje||'Sin confirmación');codError++;}
+        }catch(e){await DB.estadoCodigoPendiente(op.idOperacion,'incierto',e.message);codError++;}
+    }
+    document.dispatchEvent(new CustomEvent('tomafisica:codigos'));
+    $('resumenCodigosSync').textContent=codOk+' códigos confirmados; '+codError+' pendientes/conflictos.';
+    if(codError){aviso('Hay códigos sin confirmar. Revise sus mensajes en Contar; corrija o quite el pendiente antes de enviar conteos.',true);return;}
     let ok=0, conflictos=0, errores=0, inciertos=0;
     let detalleFallo = '';
     const informarEnvio = (texto, error = false) => {
@@ -206,7 +221,7 @@ $('sincronizarIis').addEventListener('click',async()=>{
         }
         document.dispatchEvent(new CustomEvent('tomafisica:sync-fin',{detail:{clave,ok,conflictos,errores,inciertos}}));
         document.dispatchEvent(new CustomEvent('tomafisica:preparada',{detail:{clave,permanecer:true}}));
-        informarEnvio('Sincronización: '+ok+' confirmados, '+conflictos+' conflictos, '+
+        informarEnvio('Códigos: '+codOk+' confirmados. Conteos: '+ok+' confirmados, '+conflictos+' conflictos, '+
             errores+' errores, '+inciertos+' sin confirmar.'+
             (detalleFallo ? '\nEnvío detenido: '+detalleFallo+
               '\nLos conteos no confirmados siguen guardados localmente. Corrija el servidor y reintente.' : ''),

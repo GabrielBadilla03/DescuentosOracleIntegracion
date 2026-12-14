@@ -16,15 +16,35 @@
     const urlSync = new URL('ConteoTomaFisica/OfflineSincronizar', base);
     const upper = x => String(x ?? '').trim().toUpperCase();
     const cantidadValida = x => /^[0-9]{1,10}(?:[.,][0-9]{1,4})?$/.test(String(x??'').trim());
+    // Producto decimal exacto; Oracle permite hasta cuatro decimales.
+    function multiplicarCajas(cajas,multiplo) {
+        function partes(v) {
+            const s=String(v??'').trim().replace(',','.');
+            if(!/^[0-9]{1,10}(?:\.[0-9]{1,12})?$/.test(s)) throw new Error('Cantidad o múltiplo de caja inválido.');
+            const [e,d='']=s.split('.');
+            return [BigInt(e+d),d.length];
+        }
+        const [a,da]=partes(cajas),[b,db]=partes(multiplo);
+        if(b<=0n) throw new Error('El artículo no tiene un múltiplo de caja válido. Revise el catálogo.');
+        let n=a*b, dec=da+db;
+        if(dec>4) {
+            const divisor=10n**BigInt(dec-4);
+            n=(n+divisor/2n)/divisor;dec=4;
+        }
+        const unidades=10n**BigInt(dec);
+        if(n>=10000000000n*unidades) throw new Error('La cantidad final supera el máximo permitido.');
+        const fraccion=dec?String(n%unidades).padStart(dec,'0').replace(/0+$/,''):'';
+        return String(n/unidades)+(fraccion?'.'+fraccion:'');
+    }
     const filaKey = (l,a) => upper(l) + '|' + upper(a);
     let snapshot = null, preparando = false, sincronizando = false, filas = [];
     let preparaciones = [], guardandoLocal = false, temporizadorLocal = null, articuloPrecargado = '';
-    let escaneandoCamara = false;
+    let escaneandoCamara = false, guardandoCodigo = false;
     const selectoresPreparados = [ ['preparacion','consecutivoPreparada','buscarTomaPreparada','mensajeTomaPreparada'],
         ['selectTomaCaptura','consecutivoCaptura','buscarTomaCaptura','mensajeTomaCaptura'],
         ['selectTomaConsulta','consecutivoConsulta','buscarTomaConsulta','mensajeTomaConsulta'] ];
     function etapaNombre(modo) { return String(modo)==='3'?'Verificación':'Conteo '+modo; }
-    function bloquearCambioToma() { return preparando || sincronizando || guardandoLocal || escaneandoCamara || $('sincronizarIis').disabled; }
+    function bloquearCambioToma() { return preparando || sincronizando || guardandoLocal || escaneandoCamara || guardandoCodigo || $('sincronizarIis').disabled; }
     function sincronizarSelectores(key) {
         const p=preparaciones.find(x=>x.clave===key);
         for (const [sel,entrada] of selectoresPreparados) {
@@ -87,13 +107,7 @@
         origenes = new Set((data.origenes || []).map(x => String(x.codigo)));
         batches = new Set((data.batches || []).map(x => upper(x.batch)+'|'+upper(x.articulo)));
         previos = new Map((data.detalles || []).map(x => [filaKey(x.localiza,x.articulo),x]));
-        $('origen').innerHTML = '<option value="">Seleccione origen</option>';
-        for(const o of (data.origenes || [])) {
-            const opt = document.createElement('option');
-            opt.value = String(o.codigo);
-            opt.textContent = o.descripcion ? o.codigo+' - '+o.descripcion : String(o.codigo);
-            $('origen').appendChild(opt);
-        }
+
     }
     async function cargarPreparaciones(seleccionar = '') {
         const todas = await DB.listarPreparaciones();
@@ -116,12 +130,14 @@
     }
     async function cargarPreparacion(key) {
         if (sincronizando) return;
+        const locAnterior=snapshot?.clave===key?$('localiza').value:'';
         preparando = true;
         clearTimeout(temporizadorLocal); temporizadorLocal=null; articuloPrecargado='';
         try {
             snapshot = await DB.obtenerPreparacion(key);
             if (!snapshot) throw new Error('No se encontró la toma preparada.');
             seleccionarCatalogos(snapshot);
+            await refrescarCodigosPendientes();
             sincronizarSelectores(key);
             for (const b of document.querySelectorAll('[data-etapa]')) {
                 const activo=b.dataset.etapa===String(snapshot.modo);
@@ -138,13 +154,11 @@
             $('datosToma').textContent = 'Usuario: '+snapshot.usuario+
                 ' · '+snapshot.articulos.length+' artículos · '+
                 snapshot.localizaciones.length+' localizaciones';
-            $('labelOrigenLocal').textContent = String(snapshot.modo)==='1' ?
-                'Origen (obligatorio)' : 'Origen (opcional)';
-            $('instruccionCapturaLocal').textContent = String(snapshot.modo)==='1' ?
-                'Localización → artículo → cantidad. Origen obligatorio en Conteo 1.' :
-                'Localización → artículo → cantidad. Verifique origen y batch.';
+            $('instruccionCapturaLocal').textContent = 'Localización → artículo → cajas → cantidad final → batch.';
             $('guardar').disabled = false;
             $('formCaptura').reset();
+            try { $('localiza').value=locAnterior||localStorage.getItem('toma-localiza:'+key)||''; }
+            catch { $('localiza').value=locAnterior; }
             $('metaArticuloLocal').textContent='';
             $('labelBatchLocal').textContent='Batch (opcional)';
             limpiarValidacionCampos();
@@ -152,7 +166,7 @@
             mensaje('mensajeCaptura','');
             await refrescarFilas();
             estado('Modo local listo. Los datos de esta preparación se consultan sin internet.', 'ok');
-            if (!$('pasoCaptura').hidden) $('localiza').focus();
+            if (!$('pasoCaptura').hidden) ($('localiza').value?$('codigo'):$('localiza')).focus();
             if (!$('pasoConsulta').hidden) void consultarLocal();
         } catch(e) {
             estado(e.message,'error');
@@ -207,9 +221,7 @@
         const cantidad = String(cantidadEntrada ?? '').trim().replace(',','.');
         if (!/^[0-9]{1,10}(?:\.[0-9]{1,4})?$/.test(cantidad) || Number(cantidad)>=10000000000)
             throw new Error('La cantidad debe ser cero o positiva, con máximo 4 decimales.');
-        const origen = String(origenEntrada ?? '').trim();
-        if (modo === '1' && !origen) throw new Error('El origen es obligatorio para Conteo 1.');
-        if (origen && !origenes.has(origen)) throw new Error('Origen no válido.');
+        const origen = '18';
         const batch = upper(batchEntrada);
         if (batch.length > 30) throw new Error('El batch no puede superar 30 caracteres.');
         return {secuencia:snapshot.secuencia,modo,localiza,codigoArticulo:articuloKey,cantidad,origen,batch};
@@ -236,24 +248,11 @@
         cantidad.className = 'form-control';
         cantidad.inputMode = 'decimal';
         cantidad.value = String(fila.cantidad ?? '');
-        const origen = document.createElement('select');
-        origen.className = 'form-select';
-        const vacio = document.createElement('option');
-        vacio.value = '';
-        vacio.textContent = 'Seleccione origen';
-        origen.appendChild(vacio);
-        for (const o of snapshot.origenes || []) {
-            const opt = document.createElement('option');
-            opt.value = String(o.codigo);
-            opt.textContent = o.descripcion ? o.codigo+' - '+o.descripcion : String(o.codigo);
-            origen.appendChild(opt);
-        }
-        origen.value = String(fila.origen ?? '');
         const batch = document.createElement('input');
         batch.className = 'form-control text-uppercase';
         batch.maxLength = 30;
         batch.value = fila.batch || '';
-        grid.append(campo('Cantidad',cantidad), campo('Origen',origen), campo('Batch',batch));
+        grid.append(campo('Cantidad final',cantidad), campo('Batch',batch));
         const acciones = document.createElement('div');
         acciones.className = 'consulta-editor-acciones';
         const guardar = document.createElement('button');
@@ -274,7 +273,7 @@
         guardar.addEventListener('click',async()=>{
             guardar.disabled = true;
             try {
-                const editado = validarEdicionLocal(fila,cantidad.value,origen.value,batch.value);
+                const editado = validarEdicionLocal(fila,cantidad.value,'18',batch.value);
                 await DB.guardarConteo(snapshot.clave,editado);
                 await refrescarFilas();
                 mensaje('mensajeConsultaLocal','Línea actualizada localmente. Todavía no se ha enviado a Oracle.','ok');
@@ -337,10 +336,10 @@
         const fecha=fila.estado==='oracle'?fila.fechaLote:
             (fila.fechaLote??(snapshot.batches||[]).find(b=>upper(b.batch)===upper(fila.batch)&&upper(b.articulo)===upper(fila.codigoArticulo))?.fecha);
         const extras=[];
-        if(fila.origen!=null&&fila.origen!=='') extras.push('Origen: '+fila.origen+(origenDesc?' - '+origenDesc:''));
+        // Origen fijo 18: no mostrarlo en captura/consulta.
         if(fila.batch) extras.push('Batch: '+fila.batch);
         if(fecha) { const d=String(fecha).slice(0,10).split('-'); extras.push('Fecha lote: '+(d.length===3?d.reverse().join('/'):fecha)); }
-        extra.textContent=extras.length?extras.join(' · '):'Sin origen / batch';
+        extra.textContent=extras.length?extras.join(' · '):'Sin batch';
         const estado = document.createElement('div');
         estado.className = 'consulta-estado '+fila.estado;
         estado.textContent = fila.estado === 'oracle' ? 'Registrado en Oracle · solo consulta' :
@@ -475,14 +474,14 @@
         }
         const articuloCodigo = codigos.get(codigo) || codigo;
         const articulo = articulos.get(articuloCodigo);
-        if (!articulo) throw new Error('El artículo o código de barras no estaba en el catálogo descargado.');
+        if (!articulo) throw new Error('Código no encontrado. Puede asociarlo a un artículo en Códigos de barras nuevos.');
         return {articulo, cantidadCodigo};
     }
     // Validación progresiva para lectores de códigos de barras y handheld.
     // Enter, Tab, clic y Guardar deben respetar localización -> artículo ->
     // cantidad -> origen -> batch; los catálogos ya están descargados y nunca
     // se consulta Oracle durante la captura.
-    const pasosCaptura = ['localiza','codigo','cantidad','origen','batch'];
+    const pasosCaptura = ['localiza','codigo','cantidad','cantidadFinal','batch'];
     function marcarCampo(id, texto = '', fallo = false) {
         const campo = $(id);
         campo.classList.toggle('campo-invalido', fallo);
@@ -535,23 +534,25 @@
         return { articulo, articuloKey, referencia, modo, cantidadCodigo };
     }
     function validarCantidad() {
-        const { cantidadCodigo } = validarArticulo();
+        const { articulo,cantidadCodigo } = validarArticulo();
         const cantidad = $('cantidad').value.trim() || cantidadCodigo.trim();
-        if (!/^[0-9]{1,10}(?:[.,][0-9]{1,4})?$/.test(cantidad) ||
-            Number(cantidad.replace(',','.')) >= 10000000000)
-            throw new Error('Ingrese una cantidad válida (0 o más, máximo 4 decimales).');
+        // Edición de un conteo pendiente: la cantidad almacenada ya es final.
+        if(!cantidad && cantidadValida($('cantidadFinal').value)) return '';
+        if (!cantidadValida(cantidad)) throw new Error('Ingrese una cantidad de cajas válida (máximo 4 decimales).');
         $('cantidad').value = cantidad.replace(',','.');
+        if (!$('cantidadFinal').value.trim()) {
+            if(articulo.multiploCaja==null)throw new Error('Preparación anterior sin múltiplo de caja. Sincronice pendientes y descargue nuevamente la toma.');
+            $('cantidadFinal').value=multiplicarCajas($('cantidad').value,articulo.multiploCaja);
+        }
         return $('cantidad').value;
     }
-    function validarOrigen() {
-        const { referencia, modo } = validarArticulo();
-        const origen = $('origen').value.trim() ||
-            (modo !== '1' && referencia?.origen != null ? String(referencia.origen) : '');
-        if (modo === '1' && !origen)
-            throw new Error('Seleccione un origen antes de continuar.');
-        if (origen && !origenes.has(origen))
-            throw new Error('El origen no está en el catálogo de esta toma.');
-        return origen;
+    function validarCantidadFinal() {
+        validarCantidad();
+        const valor=$('cantidadFinal').value.trim();
+        if(!cantidadValida(valor)||Number(valor.replace(',','.'))>=10000000000)
+            throw new Error('Ingrese una cantidad final válida (máximo 4 decimales).');
+        $('cantidadFinal').value=valor.replace(',','.');
+        return $('cantidadFinal').value;
     }
     function validarBatch() {
         const { referencia, modo } = validarArticulo();
@@ -562,7 +563,7 @@
         return batch;
     }
     function validarHasta(indice, enfocarError = true) {
-        const validadores = [validarLocalizacion, validarArticulo, validarCantidad, validarOrigen, validarBatch];
+        const validadores = [validarLocalizacion, validarArticulo, validarCantidad, validarCantidadFinal, validarBatch];
         for (let i = 0; i <= indice; i++) {
             try {
                 const dato = validadores[i]();
@@ -570,21 +571,26 @@
                 if (i === 1) {
                     $('descripcionArticulo').textContent = dato.articulo.codigo + ' — ' +
                         (dato.articulo.descripcion || '');
-                    $('metaArticuloLocal').textContent = 'Batch opcional';
+                    $('metaArticuloLocal').textContent = 'Múltiplo de caja: '+(dato.articulo.multiploCaja??'No descargado')+' · Batch opcional';
                     $('labelBatchLocal').textContent = 'Batch (opcional)';
                     const key=filaKey($('localiza').value,dato.articuloKey);
                     if (articuloPrecargado!==key) {
                         articuloPrecargado=key;
                         const pendiente=filas.find(f=>filaKey(f.localiza,f.codigoArticulo)===key&&['pendiente','error'].includes(f.estado));
-                        if(dato.cantidadCodigo) $('cantidad').value=dato.cantidadCodigo;
-                        else if(pendiente) $('cantidad').value=pendiente.cantidad;
+                        if(pendiente) { $('cantidad').value=''; $('cantidadFinal').value=pendiente.cantidad; }
+                        else if(dato.cantidadCodigo) $('cantidad').value=dato.cantidadCodigo;
                         const ref=pendiente||(dato.modo!=='1'?dato.referencia:null);
-                        if(ref) { $('origen').value=ref.origen??''; $('batch').value=ref.batch??''; }
+                        if(ref) $('batch').value=ref.batch??'';
                     }
                 }
             } catch (error) {
                 marcarCampo(pasosCaptura[i], error.message, true);
                 mensaje('mensajeCaptura', error.message, 'error');
+                if(i===1 && error.message.startsWith('Código no encontrado')) {
+                    const entrada=upper($('codigo').value).split(snapshot?.delimitador||'%')[0];
+                    if(entrada.length<=25) $('nuevoCodigoBarras').value=entrada;
+                    $('panelCodigosPendientes').open=true;
+                }
                 if (enfocarError) enfocarCampo(pasosCaptura[i]);
                 return false;
             }
@@ -598,7 +604,7 @@
         return {
             secuencia:snapshot.secuencia, modo,
             localiza:upper($('localiza').value), codigoArticulo:articuloKey,
-            cantidad:$('cantidad').value.trim(), origen:validarOrigen(),
+            cantidad:validarCantidadFinal(), origen:'18',
             batch:validarBatch()
         };
     }
@@ -623,7 +629,7 @@
             mensaje('mensajeCaptura','Guardado LOCALMENTE: '+row.codigoArticulo+' = '+row.cantidad,'ok');
             articuloPrecargado='';
             $('codigo').value=''; $('cantidad').value=''; $('batch').value='';
-            $('origen').value=''; $('descripcionArticulo').textContent = 'Escanee un artículo o código de barras.';
+            $('cantidadFinal').value=''; $('descripcionArticulo').textContent = 'Escanee un artículo o código de barras.';
             $('metaArticuloLocal').textContent='';
             $('labelBatchLocal').textContent='Batch (opcional)';
             limpiarValidacionCampos();
@@ -710,9 +716,13 @@
         if (!snapshot) {estado('Primero seleccione una toma preparada.','error');return;}
         const preparada = snapshot;
         const conteos = await DB.listarConteos(preparada.clave);
+        const codigosPendientes=await DB.listarCodigosPendientes(preparada.clave);
+        if(paraSincronizar && (await DB.listarCodigosIdentidad(preparada)).some(x=>x.estado!=='sincronizado')){
+            estado('Hay códigos de barras pendientes: envíelos por Sincronizar con IIS. Puede exportar un respaldo de seguridad.','error');return;
+        }
         const contenido = {
             version:1,exportadoEn:new Date().toISOString(),
-            preparacion:preparada, conteos
+            preparacion:preparada, conteos, codigosPendientes
         };
         const nombre='toma-'+preparada.secuencia+'-conteo-'+preparada.modo+(paraSincronizar?'-para-sincronizar':'-respaldo')+'.json';
         const json=JSON.stringify(contenido,null,2);
@@ -747,7 +757,7 @@
             const datos = JSON.parse(await archivo.text());
             const resultado = await DB.restaurarRespaldo(datos);
             await cargarPreparaciones(resultado.clave);
-            estado('Respaldo restaurado. Nuevos conteos recuperados: '+resultado.nuevos+
+            estado('Respaldo restaurado. Nuevos conteos recuperados: '+resultado.nuevos+' · Códigos: '+(resultado.nuevosCodigos||0)+
                 '. Verifique los pendientes antes de sincronizar.','ok');
         } catch(error) { estado('No se pudo restaurar: '+error.message,'error'); }
         finally { e.target.value=''; }
@@ -780,10 +790,10 @@
     $('formCaptura').addEventListener('submit',e=>{void guardar(e);});
     function programarAutoGuardadoLocal() {
         clearTimeout(temporizadorLocal); temporizadorLocal=null;
-        if(!snapshot||bloquearCambioToma()||$('pasoCaptura').hidden||!$('cantidad').value.trim()) return;
+        if(!snapshot||bloquearCambioToma()||$('pasoCaptura').hidden||!$('cantidadFinal').value.trim()) return;
         try {
             validarArticulo();
-            if(String(snapshot.modo)==='1'&&!$('origen').value.trim()) return;
+            validarCantidadFinal();
             if(!$('batch').value.trim()) return;
         } catch { return; }
         const key=snapshot.clave, loc=$('localiza').value, cod=$('codigo').value;
@@ -796,10 +806,11 @@
     }
     $('batch').addEventListener('change',programarAutoGuardadoLocal);
     $('batch').addEventListener('blur',programarAutoGuardadoLocal);
-    for(const id of ['localiza','codigo','cantidad','origen','batch']) $(id).addEventListener('input',()=>{
+    for(const id of ['localiza','codigo','cantidad','cantidadFinal','batch']) $(id).addEventListener('input',()=>{
         clearTimeout(temporizadorLocal); temporizadorLocal=null;
+        if(id==='cantidad') $('cantidadFinal').value='';
         if(id==='localiza'||id==='codigo') {
-            if(articuloPrecargado) { $('cantidad').value=''; $('origen').value=''; $('batch').value=''; }
+            if(articuloPrecargado) { $('cantidad').value=''; $('cantidadFinal').value=''; $('batch').value=''; }
             articuloPrecargado='';
         }
     });
@@ -815,11 +826,13 @@
             if (event.key !== 'Enter' && (event.key !== 'Tab' || event.shiftKey)) return;
             event.preventDefault();
             event.stopPropagation();
+            if(id==='cantidad'&&$('cantidad').value.trim()) $('cantidadFinal').value='';
             if (!validarHasta(i)) return;
             if (i === pasosCaptura.length - 1) {
                 $('formCaptura').requestSubmit();
             } else {
                 enfocarCampo(pasosCaptura[i+1]);
+                if(id==='cantidad') $('cantidadFinal').select();
             }
         });
         $(id).addEventListener('input', () => {
@@ -838,11 +851,90 @@
     });
     $('localiza').addEventListener('input', event => {
         event.target.value = upper(event.target.value);
+        if(snapshot) try {localStorage.setItem('toma-localiza:'+snapshot.clave,event.target.value);}catch{}
         marcarCampo('codigo');
     });
+    for(const id of ['codigo','consultaCodigo','nuevoCodigoArticulo','nuevoCodigoBarras']) $(id).addEventListener('input',e=>{e.target.value=e.target.value.toUpperCase();});
     $('batch').addEventListener('input', event => {
         event.target.value = upper(event.target.value);
     });
+    async function refrescarCodigosPendientes() {
+        if(!snapshot) return;
+        const key=snapshot.clave;
+        const registros=await DB.listarCodigosIdentidad(snapshot);
+        if(snapshot?.clave!==key)return;
+        // Volver a construir el catálogo para no usar asociaciones rechazadas.
+        codigos=new Map((snapshot.codigos||[]).map(x=>[upper(x.barras),upper(x.articulo)]));
+        const lista=$('listaCodigosPendientes');lista.replaceChildren();
+        for(const r of registros){
+            if(['pendiente','incierto','sincronizado'].includes(r.estado)&&!codigos.has(r.codigoBarras))
+                codigos.set(r.codigoBarras,r.codigoArticulo);
+            const div=document.createElement('div');div.className='mensaje '+(r.estado==='conflicto'||r.estado==='error'?'error':'');
+            div.textContent=r.codigoBarras+' → '+r.codigoArticulo+' · '+r.estado+(r.ultimoError?' · '+r.ultimoError:'');
+            if(r.estado!=='sincronizado'){
+                const quitar=document.createElement('button');
+                quitar.type='button';quitar.className='boton secundario';quitar.textContent='Quitar pendiente';
+                quitar.addEventListener('click',async()=>{
+                    if(bloquearCambioToma())return;
+                    if(!confirm('¿Quitar el código '+r.codigoBarras+' de los pendientes? No elimina códigos en Oracle ni modifica conteos ya capturados. Si hubo un envío sin confirmar, podría estar registrado.'))return;
+                    guardandoCodigo=true;
+                    try{await DB.eliminarCodigoPendiente(r.idOperacion);await refrescarCodigosPendientes();}
+                    catch(e){mensaje('mensajeCodigoPendiente',e.message,'error');}
+                    finally{guardandoCodigo=false;}
+                });
+                div.append(document.createTextNode(' '),quitar);
+            }
+            lista.append(div);
+        }
+        const pendientes=registros.filter(x=>x.estado!=='sincronizado').length;
+        $('totalCodigosPendientes').textContent=String(pendientes);
+        $('resumenCodigosSync').textContent=pendientes+' códigos de barras pendientes o por revisar.';
+    }
+    document.addEventListener('tomafisica:codigos',()=>void refrescarCodigosPendientes());
+    $('nuevoCodigoArticulo').addEventListener('input',()=>{
+        const a=articulos.get(upper($('nuevoCodigoArticulo').value));
+        $('nuevoArticuloDescripcion').textContent=a?a.descripcion:'Digite un código de artículo existente.';
+    });
+    $('nuevoCodigoArticulo').addEventListener('keydown',e=>{
+        if(e.key==='Enter'){e.preventDefault();$('nuevoCodigoBarras').focus();}
+    });
+    $('nuevoCodigoBarras').addEventListener('keydown',e=>{
+        if(e.key==='Enter'){e.preventDefault();$('guardarCodigoPendiente').click();}
+    });
+    $('guardarCodigoPendiente').addEventListener('click',async()=>{
+        if(!snapshot||bloquearCambioToma())return;
+        const articulo=upper($('nuevoCodigoArticulo').value),barras=upper($('nuevoCodigoBarras').value);
+        if(!articulos.has(articulo)||!barras||barras.length>25||/[\x00-\x1f\x7f%]/.test(barras)){
+            mensaje('mensajeCodigoPendiente','Seleccione un artículo existente y un código válido (máximo 25 caracteres).','error');return;
+        }
+        const existente=codigos.get(barras)||(articulos.has(barras)?barras:null);
+        if(existente){mensaje('mensajeCodigoPendiente',existente===articulo?'El código ya está disponible para este artículo.':'El código pertenece a otro artículo.',existente===articulo?'ok':'error');return;}
+        guardandoCodigo=true;
+        try{
+            const r=await DB.guardarCodigoPendiente(snapshot.clave,articulo,barras);
+            await refrescarCodigosPendientes();
+            mensaje('mensajeCodigoPendiente','Código '+r.estado+' · '+barras+' → '+articulo,'ok');
+            $('nuevoCodigoBarras').value='';$('nuevoCodigoBarras').focus();
+        }catch(e){mensaje('mensajeCodigoPendiente',e.message,'error');}
+        finally{guardandoCodigo=false;}
+    });
+    if(esAndroid&&typeof window.TomaAndroidEscanear==='function'){
+        for(const id of ['nuevoCodigoArticulo','nuevoCodigoBarras']){
+            const entrada=$(id),boton=document.createElement('button');
+            boton.type='button';boton.className='boton secundario';boton.textContent='Escanear';
+            entrada.after(boton);
+            boton.addEventListener('click',async()=>{
+                if(bloquearCambioToma()||!snapshot)return;
+                clearTimeout(temporizadorLocal);temporizadorLocal=null;
+                escaneandoCamara=true;const clave=snapshot.clave;
+                try{
+                    const valor=await window.TomaAndroidEscanear('codigo');
+                    if(valor!==null&&snapshot?.clave===clave&&valor.length<=25){entrada.value=upper(valor);entrada.dispatchEvent(new Event('input',{bubbles:true}));}
+                }catch(e){mensaje('mensajeCodigoPendiente',e.message,'error');}
+                finally{escaneandoCamara=false;}
+            });
+        }
+    }
     // Botones únicamente para el APK. El lector físico y la entrada manual
     // mantienen su comportamiento habitual. Se reutilizan los eventos Enter.
     if (esAndroid && typeof window.TomaAndroid.escanear === 'function') {

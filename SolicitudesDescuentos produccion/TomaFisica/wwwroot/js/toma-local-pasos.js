@@ -35,7 +35,7 @@ function activar(nombre) {
     });
     if (nombre==='captura') {
         $('tabCapturar').click();
-        if (preparada) $('localiza').focus({preventScroll:true});
+        if (preparada) ($('localiza').value?$('codigo'):$('localiza')).focus({preventScroll:true});
     }
     if (nombre==='consulta') $('tabConsultar').click();
     window.scrollTo({top:0,behavior:'instant'});

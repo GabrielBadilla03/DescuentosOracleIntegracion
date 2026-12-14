@@ -3,7 +3,7 @@
 (function () {
     'use strict';
     const NAME = 'toma-fisica-offline-v1';
-    const VERSION = 1;
+    const VERSION = 2;
     function request(req) {
         return new Promise((resolve, reject) => {
             req.onsuccess = () => resolve(req.result);
@@ -26,6 +26,11 @@
                 const db = r.result;
                 if (!db.objectStoreNames.contains('preparaciones'))
                     db.createObjectStore('preparaciones', {keyPath:'clave'});
+                if (!db.objectStoreNames.contains('codigosPendientes')) {
+                    const store = db.createObjectStore('codigosPendientes', {keyPath:'idOperacion'});
+                    store.createIndex('por_preparacion','clave',{unique:false});
+                    store.createIndex('por_codigo','claveCodigo',{unique:true});
+                }
                 if (!db.objectStoreNames.contains('conteos')) {
                     const store = db.createObjectStore('conteos', {keyPath:'idOperacion'});
                     store.createIndex('por_preparacion', 'clave', {unique:false});
@@ -186,6 +191,7 @@
             !Array.isArray(s.codigos) || !Array.isArray(s.detalles) ||
             !Array.isArray(s.batches)) throw new Error('La preparación del respaldo está incompleta.');
         const k = clave(s);
+        if(paquete.codigosPendientes!=null&&(!Array.isArray(paquete.codigosPendientes)||paquete.codigosPendientes.length>50000))throw new Error('Lista de códigos inválida.');
         const ids = new Set(), filas = new Set();
         for (const r of paquete.conteos) {
             if (r.clave !== k || typeof r.idOperacion !== 'string' ||
@@ -200,11 +206,12 @@
             ids.add(r.idOperacion); filas.add(r.claveFila);
         }
         const db = await abrir();
-        const tx = db.transaction(['preparaciones','conteos'],'readwrite');
+        const tx = db.transaction(['preparaciones','conteos','codigosPendientes'],'readwrite');
         const done = terminado(tx);
         const prepStore = tx.objectStore('preparaciones');
         const countStore = tx.objectStore('conteos');
-        let nuevos = 0;
+        const codigoStore=tx.objectStore('codigosPendientes');
+        let nuevos = 0, nuevosCodigos=0;
         try {
             const existePrep = await request(prepStore.get(k));
             // Si ya hay una preparación, conservarla; nunca sobrescribir
@@ -228,13 +235,26 @@
                 countStore.add(r);
                 nuevos++;
             }
+            for(const r of paquete.codigosPendientes??[]) {
+                if(!r||r.clave!==k||Number(r.secuencia)!==Number(s.secuencia)||String(r.modo)!==String(s.modo)||
+                    typeof r.idOperacion!=='string'||!/^[0-9a-f-]{36}$/i.test(r.idOperacion)||
+                    !['pendiente','error','incierto','conflicto','sincronizado'].includes(r.estado)||
+                    typeof r.codigoBarras!=='string'||!r.codigoBarras.trim()||r.codigoBarras.length>25||/[\x00-\x1f\x7f%]/.test(r.codigoBarras)||
+                    !s.articulos.some(a=>String(a.codigo).trim().toUpperCase()===r.codigoArticulo))
+                    throw new Error('El respaldo contiene códigos de barras incorrectos.');
+                const claveCodigo=[s.usuario,s.cia,s.sucursal,r.codigoBarras].map(x=>String(x).trim().toUpperCase()).join('|');
+                const existente=await request(codigoStore.index('por_codigo').get(claveCodigo));
+                if(existente){if(existente.codigoArticulo!==r.codigoArticulo)throw new Error('Conflicto de código local en el respaldo.');continue;}
+                codigoStore.add({...r,codigoBarras:r.codigoBarras.trim().toUpperCase(),claveCodigo,estado:'pendiente'});
+                nuevosCodigos++;
+            }
             await done;
         } catch(e) {
             try { tx.abort(); } catch { }
             await done.catch(()=>{});
             throw e;
         }
-        return {clave:k,nuevos};
+        return {clave:k,nuevos,nuevosCodigos};
     }
     async function aplicarResultado(paquete) {
         if (!paquete || paquete.tipo !== 'resultado-sincronizacion-tomafisica' ||
@@ -276,7 +296,49 @@
         }
         return actualizados;
     }
+    async function listarCodigosPendientes(k) {
+        const db=await abrir();
+        return request(db.transaction('codigosPendientes','readonly').objectStore('codigosPendientes').index('por_preparacion').getAll(k));
+    }
+    async function guardarCodigoPendiente(k,articulo,barras) {
+        const prep=await obtenerPreparacion(k);
+        if(!prep) throw new Error('Seleccione una toma preparada.');
+        articulo=String(articulo).trim().toUpperCase(); barras=String(barras).trim().toUpperCase();
+        if(!articulo||!barras||barras.length>25||!prep.articulos.some(x=>String(x.codigo).trim().toUpperCase()===articulo))
+            throw new Error('Artículo o código de barras inválido.');
+        const db=await abrir(), tx=db.transaction('codigosPendientes','readwrite'), done=terminado(tx);
+        const store=tx.objectStore('codigosPendientes');
+        const claveCodigo=[prep.usuario,prep.cia,prep.sucursal,barras].map(x=>String(x).trim().toUpperCase()).join('|');
+        try {
+            const anterior=await request(store.index('por_codigo').get(claveCodigo));
+            if(anterior && anterior.codigoArticulo!==articulo) throw new Error('El código ya está asociado localmente a otro artículo.');
+            if(anterior) {await done; return anterior;}
+            const fila={idOperacion:nuevoId(),clave:k,claveCodigo,secuencia:prep.secuencia,modo:String(prep.modo),
+                codigoArticulo:articulo,codigoBarras:barras,estado:'pendiente',guardadoEn:new Date().toISOString()};
+            store.add(fila);await done;return fila;
+        }catch(e){try{tx.abort()}catch{} await done.catch(()=>{});throw e;}
+    }
+    async function eliminarCodigoPendiente(id) {
+        const db=await abrir(),tx=db.transaction('codigosPendientes','readwrite'),done=terminado(tx),store=tx.objectStore('codigosPendientes');
+        try {
+            const fila=await request(store.get(id));
+            if(!fila||fila.estado==='sincronizado')throw new Error('No se puede quitar un código confirmado.');
+            store.delete(id);await done;
+        }catch(e){try{tx.abort()}catch{}await done.catch(()=>{});throw e;}
+    }
+    async function estadoCodigoPendiente(id,estado,mensaje) {
+        const db=await abrir(),tx=db.transaction('codigosPendientes','readwrite'),done=terminado(tx),store=tx.objectStore('codigosPendientes');
+        const fila=await request(store.get(id));
+        if(fila){fila.estado=estado;fila.ultimoError=String(mensaje||'').slice(0,500);store.put(fila);}
+        await done;
+    }
+    async function listarCodigosIdentidad(prep) {
+        const db=await abrir(), filas=await request(db.transaction('codigosPendientes','readonly').objectStore('codigosPendientes').getAll());
+        const prefijo=[prep.usuario,prep.cia,prep.sucursal].map(x=>String(x).trim().toUpperCase()).join('|')+'|';
+        return filas.filter(x=>x.claveCodigo.startsWith(prefijo));
+    }
     window.TomaOfflineDB = {
+        listarCodigosPendientes, guardarCodigoPendiente, eliminarCodigoPendiente, estadoCodigoPendiente, listarCodigosIdentidad,
         abrir, clave, guardarPreparacion, listarPreparaciones, obtenerPreparacion,
         listarConteos, guardarConteo, marcarParaEnvio, tomarParaEnvio, actualizarEstado, eliminarConteo, restaurarRespaldo, aplicarResultado
     };

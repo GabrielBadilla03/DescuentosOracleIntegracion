@@ -111,7 +111,7 @@
         <div id="cardCaptura" class="card toma-card d-none-forzada">
             <div class="card-body">
                 <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
-                    <div id="instruccionCaptura" class="instruccion">Localización → artículo → cantidad. Origen obligatorio en Conteo 1.</div>
+                    <div id="instruccionCaptura" class="instruccion">Localización → artículo → cajas → cantidad final → batch.</div>
                     <span id="contadorGuardados" class="badge bg-success">Guardados: 0</span>
                 </div>
                 <div class="captura-principal">
@@ -132,12 +132,12 @@
                 <div id="metaArticulo" class="meta-articulo"></div>
                 <div class="captura-secundaria">
                     <div>
-                        <label for="cantidad" class="campo-label">Cantidad</label>
+                        <label for="cantidad" class="campo-label">Cantidad (cajas)</label>
                         <input id="cantidad" type="text" inputmode="decimal" class="form-control" autocomplete="off" placeholder="0" />
                     </div>
                     <div>
-                        <label id="labelOrigen" for="origen" class="campo-label">Origen (obligatorio)</label>
-                        <select id="origen" class="form-select" required><option value="">Seleccione origen</option></select>
+                        <label for="cantidadFinal" class="campo-label">Cantidad final (unidades)</label>
+                        <input id="cantidadFinal" class="form-control" inputmode="decimal" autocomplete="off" placeholder="Calculada / editable" />
                     </div>
                     <div>
                         <label id="labelBatch" for="batch" class="campo-label">Batch (opcional)</label>
@@ -147,6 +147,15 @@
                 </div>
                 <button id="btnGuardar" type="button" class="btn btn-danger btn-guardar">Guardar conteo</button>
                 <div id="mensajeCaptura" class="mensaje" role="status"></div>
+                <details id="panelCodigoNuevo" class="border rounded p-2 mt-3">
+                    <summary class="fw-bold">Registrar código de barras nuevo</summary>
+                    <label for="nuevoCodigoArticulo" class="campo-label mt-2">Código del artículo</label>
+                    <input id="nuevoCodigoArticulo" class="form-control text-uppercase" maxlength="25" autocomplete="off">
+                    <label for="nuevoCodigoBarras" class="campo-label mt-2">Código de barras</label>
+                    <input id="nuevoCodigoBarras" class="form-control" maxlength="25" autocomplete="off">
+                    <button id="btnRegistrarCodigo" type="button" class="btn btn-danger btn-sm mt-2">Registrar código de barras</button>
+                    <div id="mensajeCodigo" class="mensaje" role="status"></div>
+                </details>
                 <div id="ultimosContenedor" class="d-none-forzada mt-2">
                     <div class="small fw-bold text-muted">Capturas de esta sesión</div>
                     <div id="ultimosLista" class="ultimos-lista"></div>
@@ -188,6 +197,7 @@
     const urlCargarToma = '@Url.Action("CargarToma", "ConteoTomaFisica")';
     const urlValidarLocalizacion = '@Url.Action("ValidarLocalizacion", "ConteoTomaFisica")';
     const urlResolverArticulo = '@Url.Action("ResolverArticulo", "ConteoTomaFisica")';
+    const urlRegistrarCodigo = '@Url.Action("RegistrarCodigoBarras", "ConteoTomaFisica")';
     const urlGuardarConteo = '@Url.Action("GuardarConteo", "ConteoTomaFisica")';
     const urlConsultarConteos = '@Url.Action("ConsultarConteos", "ConteoTomaFisica")';
     const urlEliminarConteo = '@Url.Action("EliminarConteo", "ConteoTomaFisica")';
@@ -198,7 +208,7 @@
     const inputConsecutivo = $('inputConsecutivoToma'), btnBuscarToma = $('btnBuscarToma');
     if (new URLSearchParams(location.search).get('transferencia') === '1')
         $('transferenciaContingencia').classList.remove('d-none-forzada');
-    const cantidad = $('cantidad'), origen = $('origen'), batch = $('batch');
+    const cantidad = $('cantidad'), cantidadFinal = $('cantidadFinal'), batch = $('batch');
     const mensajeCaptura = $('mensajeCaptura'), mensajeLocaliza = $('mensajeLocaliza');
     const mensajeConsulta = $('mensajeConsulta'), mensajeToma = $('mensajeToma');
     const listaConteos = $('listaConteos'), resultadoConsulta = $('resultadoConsulta');
@@ -208,7 +218,28 @@
     let temporizadorAutoGuardar = null, escaneandoCamara = false;
     let origenesDisponibles = [];
     let localizacionConfirmada = '', validacionEnCurso = null, numeroSolicitudLoc = 0;
-    let versionToma = 0;
+    let versionToma = 0, multiploCaja = null;
+    // Producto decimal exacto; Oracle permite hasta cuatro decimales.
+    function multiplicarCajas(cajas,multiplo) {
+        function partes(v) {
+            const s=String(v??'').trim().replace(',','.');
+            if(!/^[0-9]{1,10}(?:\.[0-9]{1,12})?$/.test(s)) throw new Error('Cantidad o múltiplo de caja inválido.');
+            const [e,d='']=s.split('.');
+            return [BigInt(e+d),d.length];
+        }
+        const [a,da]=partes(cajas),[b,db]=partes(multiplo);
+        if(b<=0n) throw new Error('El artículo no tiene un múltiplo de caja válido. Revise el catálogo.');
+        let n=a*b, dec=da+db;
+        if(dec>4) {
+            const divisor=10n**BigInt(dec-4);
+            n=(n+divisor/2n)/divisor;dec=4;
+        }
+        const unidades=10n**BigInt(dec);
+        if(n>=10000000000n*unidades) throw new Error('La cantidad final supera el máximo permitido.');
+        const fraccion=dec?String(n%unidades).padStart(dec,'0').replace(/0+$/,''):'';
+        return String(n/unidades)+(fraccion?'.'+fraccion:'');
+    }
+
 
     function mensaje(elemento, texto, clase = '') {
         elemento.textContent = texto ?? '';
@@ -222,11 +253,7 @@
     function valorVisible(v) { return v === null || v === undefined || v === '' ? '-' : v; }
     function ponerModoActivo() {
         for (const boton of botonesModo) boton.classList.toggle('activo', boton.dataset.modo === modo);
-        $('labelOrigen').textContent = modo === '1' ? 'Origen (obligatorio)' : 'Origen (opcional)';
-        origen.required = modo === '1';
-        $('instruccionCaptura').textContent = modo === '1'
-            ? 'Localización → artículo → cantidad. Origen obligatorio en Conteo 1.'
-            : 'Localización → artículo → cantidad. Origen y batch opcionales.';
+        $('instruccionCaptura').textContent = 'Localización → artículo → cajas → cantidad final → batch.';
     }
     function limpiarArticulo() {
         if (temporizadorAutoGuardar) clearTimeout(temporizadorAutoGuardar);
@@ -234,7 +261,7 @@
         $('labelBatch').textContent = 'Batch (opcional)';
         batch.required = false;
         articuloResuelto = '';
-        codigo.value = ''; cantidad.value = ''; origen.value = ''; batch.value = '';
+        codigo.value = ''; cantidad.value = ''; cantidadFinal.value = ''; batch.value = '';
         $('descripcionArticulo').textContent = 'Escanee un artículo o código de barras.';
         $('descripcionArticulo').classList.add('text-muted');
         $('metaArticulo').textContent = '';
@@ -261,33 +288,10 @@
         $('infoToma').classList.add('d-none-forzada');
         $('cardCaptura').classList.add('d-none-forzada');
         origenesDisponibles = [];
-        origen.innerHTML = '<option value="">Seleccione origen</option>';
         localiza.value = '';
         limpiarArticulo();
         resultadoConsulta.classList.add('d-none-forzada');
         listaConteos.innerHTML = '';
-    }
-    function llenarOrigenes() {
-        origen.innerHTML = '<option value="">Seleccione origen</option>';
-        for (const o of origenesDisponibles) {
-            if (o.origen === null || o.origen === undefined) continue;
-            const opt = document.createElement('option');
-            opt.value = String(o.origen);
-            opt.textContent = o.descripcion ? `${o.origen} - ${o.descripcion}` : String(o.origen);
-            origen.appendChild(opt);
-        }
-    }
-    function opcionesOrigen(select, actual) {
-        const vacio = document.createElement('option');
-        vacio.value = ''; vacio.textContent = 'Seleccione origen'; select.appendChild(vacio);
-        for (const o of origenesDisponibles) {
-            if (o.origen === null || o.origen === undefined) continue;
-            const opt = document.createElement('option');
-            opt.value = String(o.origen);
-            opt.textContent = o.descripcion ? `${o.origen} - ${o.descripcion}` : String(o.origen);
-            select.appendChild(opt);
-        }
-        select.value = actual === null || actual === undefined ? '' : String(actual);
     }
     function params(obj) {
         const qs = new URLSearchParams();
@@ -334,6 +338,7 @@
     }
     async function cargarToma() {
         const seleccionado = parseInt(selectToma.value,10);
+        const locAnterior=seleccionado===secuencia?localiza.value:'';
         limpiarToma();
         selectToma.disabled = true; btnBuscarToma.disabled = true;
         inputConsecutivo.value = Number.isFinite(seleccionado) && seleccionado > 0 ? String(seleccionado) : '';
@@ -354,11 +359,12 @@
             $('infoTipo').textContent = `Tipo ${t.tipo ?? ''} / ${t.estado ?? ''}`;
             $('infoObservacion').textContent = t.observacion || '-';
             origenesDisponibles = data.origenes ?? [];
-            llenarOrigenes();
+            // El origen se fija en el servidor a 18.
             $('infoToma').classList.remove('d-none-forzada');
             $('cardCaptura').classList.remove('d-none-forzada');
             mensaje(mensajeToma, `${nombreModo()} listo. Registros visibles: ${t.detallesVisibles ?? 0}.`, 'ok');
-            if ($('panelConsultar').classList.contains('d-none-forzada')) localiza.focus();
+            try {localiza.value=locAnterior||sessionStorage.getItem('toma-web-localiza:'+secuencia)||'';}catch{localiza.value=locAnterior;}
+            if ($('panelConsultar').classList.contains('d-none-forzada')) (localiza.value?codigo:localiza).focus();
             else await consultarConteos();
         } catch(error) {
             if (v !== versionToma) return;
@@ -423,12 +429,18 @@
                 {headers:{Accept:'application/json'}});
             const data = await leerJson(respuesta);
             if (secuencia !== tomaActual || modo !== modoActual || localiza.value.trim().toUpperCase() !== loc) return false;
+            if (respuesta.status===404 && cod.length<=25) {
+                $('nuevoCodigoBarras').value=cod.toUpperCase();
+                $('panelCodigoNuevo').open=true;
+            }
             if (!respuesta.ok || data?.ok !== true) throw new Error(errorServidor(data, 'No se pudo validar el artículo.'));
             articuloResuelto = data.codigoArticulo ?? '';
-            codigo.value = articuloResuelto;
+            codigo.value = articuloResuelto.toUpperCase();
             $('descripcionArticulo').classList.remove('text-muted');
             $('descripcionArticulo').textContent = `${articuloResuelto}${data.descripcion ? ' - '+data.descripcion : ''}`;
             const meta = [];
+            multiploCaja=data.multiploCaja;
+            meta.push('Múltiplo de caja: '+(multiploCaja??'No disponible'));
             if (data.medida) meta.push(`Medida: ${data.medida}`);
             meta.push(data.existeDetalle ? 'Registro existente' : 'Nuevo registro');
             $('labelBatch').textContent = 'Batch (opcional)';
@@ -436,18 +448,18 @@
             meta.push('Batch opcional');
             if (data.conteoActual !== null && data.conteoActual !== undefined)
                 throw new Error(`Ya existe un conteo confirmado (${data.conteoActual}). Se conserva el primero.`);
-            if (data.desOrigen) meta.push(`Origen: ${data.desOrigen}`);
+            // Origen fijo 18.
             $('metaArticulo').textContent = meta.join(' · ');
             cantidad.value = data.cantidadEscaneada ?? data.conteoActual ?? '';
-            origen.value = data.origen === null || data.origen === undefined ? '' : String(data.origen);
+            cantidadFinal.value = '';
             batch.value = data.batch ?? '';
             mensaje(mensajeCaptura, 'Artículo válido.', 'ok');
-            cantidad.focus(); cantidad.select();
+            codigo.disabled=false; cantidad.focus(); cantidad.select();
             return true;
         } catch(error) {
             articuloResuelto = '';
             mensaje(mensajeCaptura, error.message, 'error');
-            codigo.focus(); codigo.select();
+            codigo.disabled=false; codigo.focus(); codigo.select();
             return false;
         } finally { codigo.disabled = false; }
     }
@@ -468,8 +480,7 @@
     function programarAutoGuardado() {
         if (temporizadorAutoGuardar) clearTimeout(temporizadorAutoGuardar);
         temporizadorAutoGuardar = null;
-        if (!secuencia || !articuloResuelto || guardando || escaneandoCamara || !cantidad.value.trim()) return;
-        if (modo === '1' && !origen.value.trim()) return;
+        if (!secuencia || !articuloResuelto || guardando || escaneandoCamara || !cantidadFinal.value.trim()) return;
         // Dejar tiempo para digitar un batch opcional. Vacío se confirma con Enter o Guardar.
         if (!batch.value.trim()) return;
         const tomaActual = secuencia, modoActual = modo, articuloActual = articuloResuelto;
@@ -491,12 +502,14 @@
             localiza.focus(); return;
         }
         if (!articuloResuelto && !(await resolverArticulo())) return;
-        if (!/^[0-9]{1,10}(?:[.,][0-9]{1,4})?$/.test(cantidad.value.trim())) {
-            mensaje(mensajeCaptura, 'Ingrese una cantidad válida (0 o más, máximo 4 decimales).', 'error'); cantidad.focus(); return;
-        }
-        if (modo === '1' && !origen.value.trim()) {
-            mensaje(mensajeCaptura, 'El origen es obligatorio en Conteo 1.', 'error'); origen.focus(); return;
-        }
+        try {
+            if (!cantidadFinal.value.trim()) {
+                if(!/^[0-9]{1,10}(?:[.,][0-9]{1,4})?$/.test(cantidad.value.trim()))throw new Error('Cantidad de cajas inválida.');
+                cantidadFinal.value=multiplicarCajas(cantidad.value,multiploCaja);
+            }
+            if(!/^[0-9]{1,10}(?:[.,][0-9]{1,4})?$/.test(cantidadFinal.value.trim())||Number(cantidadFinal.value.replace(',','.'))>=10000000000)
+                throw new Error('Ingrese una cantidad final válida (0 o más, máximo 4 decimales).');
+        } catch(e){mensaje(mensajeCaptura,e.message,'error');cantidadFinal.focus();return;}
         if (batch.value.trim().length > 30) {
             mensaje(mensajeCaptura, 'El batch no puede superar 30 caracteres.', 'error'); batch.focus(); return;
         }
@@ -508,7 +521,7 @@
         const body = new FormData();
         for (const [k,v] of Object.entries({__RequestVerificationToken:token, secuencia, modo,
             localiza:localiza.value.trim().toUpperCase(), codigo:codigo.value.trim(),
-            cantidad:cantidad.value.trim(), origen:origen.value.trim(), batch:batch.value.trim().toUpperCase()}))
+            cantidad:cantidadFinal.value.trim(), origen:'18', batch:batch.value.trim().toUpperCase()}))
             body.append(k, v);
         try {
             const respuesta = await fetch(urlGuardarConteo, {method:'POST',body,headers:{Accept:'application/json'}});
@@ -520,7 +533,7 @@
             agregarUltimo(data);
             mensaje(mensajeCaptura, `${data.mensaje ?? 'Conteo guardado.'} ${data.codigoArticulo ?? ''} = ${data.cantidad ?? ''}`, 'ok');
             articuloResuelto = '';
-            codigo.value = ''; cantidad.value = ''; origen.value = ''; batch.value = '';
+            codigo.value = ''; cantidad.value = ''; cantidadFinal.value = ''; batch.value = '';
             $('descripcionArticulo').textContent = 'Escanee un artículo o código de barras.';
             $('descripcionArticulo').classList.add('text-muted');
             $('metaArticulo').textContent = '';
@@ -542,20 +555,15 @@
     function crearEditor(fila, contenedor, botonEditar) {
         const editor = document.createElement('div'); editor.className = 'consulta-editar';
         const cabecera = document.createElement('div'); cabecera.className = 'small fw-bold mb-2';
-        cabecera.textContent = `Editar origen y batch · ${fila.codigoArticulo} · ${fila.localiza}`;
+        cabecera.textContent = `Editar batch · ${fila.codigoArticulo} · ${fila.localiza}`;
         const grid = document.createElement('div'); grid.className = 'consulta-editar-grid';
-        const campoOrigen = document.createElement('div');
-        const etiquetaOrigen = document.createElement('label'); etiquetaOrigen.className = 'campo-label';
-        etiquetaOrigen.textContent = fila.conteo1 !== null && fila.conteo1 !== undefined ? 'Origen (obligatorio)' : 'Origen';
-        const selector = document.createElement('select'); selector.className = 'form-select';
-        opcionesOrigen(selector, fila.origen); campoOrigen.append(etiquetaOrigen, selector);
         const campoBatch = document.createElement('div');
         const etiquetaBatch = document.createElement('label'); etiquetaBatch.className = 'campo-label';
         etiquetaBatch.textContent = 'Batch (opcional)';
         const entrada = document.createElement('input'); entrada.className = 'form-control text-uppercase';
         entrada.type = 'text'; entrada.maxLength = 30; entrada.value = fila.batch ?? '';
         entrada.autocomplete = 'off'; campoBatch.append(etiquetaBatch, entrada);
-        grid.append(campoOrigen, campoBatch);
+        grid.append(campoBatch);
         const acciones = document.createElement('div'); acciones.className = 'd-flex flex-wrap gap-2 mt-2';
         const guardar = document.createElement('button'); guardar.type = 'button';
         guardar.className = 'btn btn-success btn-sm'; guardar.textContent = 'Guardar cambios';
@@ -568,16 +576,12 @@
         botonEditar.disabled = true;
         cancelar.addEventListener('click', () => { editor.remove(); botonEditar.disabled = false; });
         guardar.addEventListener('click', async () => {
-            if (fila.conteo1 !== null && fila.conteo1 !== undefined && !selector.value.trim()) {
-                mensaje(resultado, 'El origen es obligatorio para los registros con Conteo 1.', 'error');
-                selector.focus(); return;
-            }
             guardar.disabled = true; cancelar.disabled = true;
             mensaje(resultado, 'Guardando cambios...', 'info');
             const body = new FormData();
             for (const [k,v] of Object.entries({__RequestVerificationToken:token, secuencia,
                 modo, localiza:fila.localiza, codigoArticulo:fila.codigoArticulo,
-                origen:selector.value, batch:entrada.value.trim().toUpperCase()})) body.append(k,v);
+                origen:'18', batch:entrada.value.trim().toUpperCase()})) body.append(k,v);
             try {
                 const respuesta = await fetch(urlActualizarOrigenBatch, {method:'POST',body,headers:{Accept:'application/json'}});
                 const data = await leerJson(respuesta);
@@ -591,7 +595,7 @@
                 guardar.disabled = false; cancelar.disabled = false;
             }
         });
-        selector.focus();
+        entrada.focus();
     }
 
     function renderizarConteos(data) {
@@ -611,7 +615,7 @@
             const art = document.createElement('div'); art.className = 'consulta-articulo'; art.textContent = fila.codigoArticulo ?? '';
             const botones = document.createElement('div'); botones.className = 'd-flex flex-wrap gap-1 justify-content-end';
             const editar = document.createElement('button'); editar.type = 'button';
-            editar.className = 'btn btn-outline-primary btn-sm'; editar.textContent = 'Editar origen / batch';
+            editar.className = 'btn btn-outline-primary btn-sm'; editar.textContent = 'Editar batch';
             editar.addEventListener('click', () => crearEditor(fila, item, editar));
             const eliminar = document.createElement('button'); eliminar.type = 'button';
             eliminar.className = 'btn btn-outline-danger btn-sm';
@@ -627,11 +631,10 @@
                 crearConteo('Verificación',fila.conteo3,modo==='3'));
             const extra = document.createElement('div'); extra.className = 'consulta-extra';
             const extras = [];
-            if (fila.origen !== null && fila.origen !== undefined)
-                extras.push(`Origen: ${fila.origen}${fila.desOrigen ? ' - '+fila.desOrigen : ''}`);
+            // Origen fijo 18, no se muestra.
             if (fila.batch) extras.push(`Batch: ${fila.batch}`);
             if (fila.fechaLote) extras.push(`Fecha lote: ${new Date(fila.fechaLote).toLocaleDateString()}`);
-            extra.textContent = extras.length ? extras.join(' · ') : 'Sin origen / batch';
+            extra.textContent = extras.length ? extras.join(' · ') : 'Sin batch';
             item.append(cabecera, descripcion, conteos, extra);
             listaConteos.appendChild(item);
         }
@@ -684,7 +687,7 @@
         $('btnCapturar').classList.toggle('activo', capturar);
         $('btnConsultar').classList.toggle('activo', !capturar);
         if (secuencia) {
-            if (capturar) localiza.focus();
+            if (capturar) (localiza.value?codigo:localiza).focus();
             else { consultaLocaliza.focus(); void consultarConteos(); }
         }
     }
@@ -724,6 +727,7 @@
 
     localiza.addEventListener('input', () => {
         localiza.value = localiza.value.toUpperCase();
+        try{if(secuencia) sessionStorage.setItem('toma-web-localiza:'+secuencia,localiza.value);}catch{}
         invalidarLocalizacion(); limpiarArticulo();
     });
     localiza.addEventListener('keydown', async event => {
@@ -744,7 +748,8 @@
     codigo.addEventListener('input', () => {
         if (temporizadorAutoGuardar) clearTimeout(temporizadorAutoGuardar);
         temporizadorAutoGuardar = null;
-        articuloResuelto = '';
+        codigo.value=codigo.value.toUpperCase();
+        articuloResuelto = ''; multiploCaja=null; cantidad.value=''; cantidadFinal.value=''; batch.value='';
         $('descripcionArticulo').textContent = 'Escanee un artículo o código de barras.';
         $('descripcionArticulo').classList.add('text-muted');
         $('metaArticulo').textContent = '';
@@ -753,13 +758,23 @@
         if (event.key !== 'Enter') return;
         event.preventDefault(); await resolverArticulo();
     });
-    cantidad.addEventListener('keydown', event => {
-        if (event.key !== 'Enter') return;
-        event.preventDefault(); origen.focus();
+    cantidad.addEventListener('input',()=>{cantidadFinal.value='';clearTimeout(temporizadorAutoGuardar);temporizadorAutoGuardar=null;});
+    cantidadFinal.addEventListener('input',()=>{clearTimeout(temporizadorAutoGuardar);temporizadorAutoGuardar=null;});
+    cantidad.addEventListener('keydown',event=>{
+        if(event.key!=='Enter')return;
+        event.preventDefault();
+        if(!articuloResuelto){mensaje(mensajeCaptura,'Valide primero el artículo.','error');codigo.focus();return;}
+        try{
+            if(!/^[0-9]{1,10}(?:[.,][0-9]{1,4})?$/.test(cantidad.value.trim()))throw new Error('Cantidad de cajas inválida.');
+            cantidadFinal.value=multiplicarCajas(cantidad.value,multiploCaja);
+            cantidadFinal.focus();cantidadFinal.select();
+        }catch(e){mensaje(mensajeCaptura,e.message,'error');}
     });
-    origen.addEventListener('keydown', event => {
-        if (event.key !== 'Enter') return;
-        event.preventDefault(); batch.focus();
+    cantidadFinal.addEventListener('keydown',event=>{
+        if(event.key!=='Enter')return;
+        event.preventDefault();
+        if(!/^[0-9]{1,10}(?:[.,][0-9]{1,4})?$/.test(cantidadFinal.value.trim())){mensaje(mensajeCaptura,'Cantidad final inválida.','error');return;}
+        batch.focus();
     });
     batch.addEventListener('keydown', async event => {
         if (event.key !== 'Enter') return;
@@ -800,7 +815,7 @@
             clearTimeout(temporizadorAutoGuardar); temporizadorAutoGuardar=null;
             escaneandoCamara=true; boton.disabled=true;
             const contexto=()=>JSON.stringify([versionToma,secuencia,modo,localiza.value,codigo.value,
-                cantidad.value,origen.value,batch.value,consultaLocaliza.value,consultaCodigo.value,
+                cantidad.value,cantidadFinal.value,batch.value,consultaLocaliza.value,consultaCodigo.value,
                 $('panelConsultar').classList.contains('d-none-forzada')]);
             let valor;
             try {
@@ -828,6 +843,34 @@
             campo.dispatchEvent(new Event('input',{bubbles:true}));
             // Reutilizar la validación y avance de Enter (batch confirma).
             campo.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));
+        });
+    }
+    for(const id of ['consultaCodigo','nuevoCodigoArticulo','nuevoCodigoBarras']) $(id).addEventListener('input',e=>{e.target.value=e.target.value.toUpperCase();});
+    $('btnRegistrarCodigo').addEventListener('click',async()=>{
+        if(!secuencia||guardando||escaneandoCamara||selectToma.disabled)return;
+        const articulo=$('nuevoCodigoArticulo').value.trim().toUpperCase(),barras=$('nuevoCodigoBarras').value.trim().toUpperCase();
+        const aviso=$('mensajeCodigo'),boton=$('btnRegistrarCodigo');
+        if(!articulo||!barras){mensaje(aviso,'Digite el artículo y el código de barras.','error');return;}
+        boton.disabled=true;
+        const body=new FormData();
+        for(const [k,v] of Object.entries({__RequestVerificationToken:token,secuencia,modo,codigoArticulo:articulo,codigoBarras:barras}))body.append(k,v);
+        try{
+            const r=await fetch(urlRegistrarCodigo,{method:'POST',body,headers:{Accept:'application/json'}}),data=await leerJson(r);
+            if(!r.ok||!data?.ok)throw new Error(errorServidor(data,'No se pudo registrar.'));
+            mensaje(aviso,data.mensaje,'ok');$('nuevoCodigoBarras').value='';$('nuevoCodigoBarras').focus();
+        }catch(e){mensaje(aviso,e.message,'error');}finally{boton.disabled=false;}
+    });
+    for(const id of ['nuevoCodigoArticulo','nuevoCodigoBarras']){
+        const entrada=$(id),boton=document.createElement('button');
+        boton.type='button';boton.className='btn btn-outline-danger toma-camara-boton mt-1';boton.textContent='Escanear';
+        entrada.after(boton);
+        boton.addEventListener('click',async()=>{
+            if(escaneandoCamara||guardando)return;
+            escaneandoCamara=true;clearTimeout(temporizadorAutoGuardar);temporizadorAutoGuardar=null;
+            try{const valor=await window.TomaWebCamara.escanear('Escanear código');
+                if(valor!==null&&valor.length<=25)entrada.value=valor.toUpperCase();
+            }catch(e){mensaje($('mensajeCodigo'),e.message,'error');}
+            finally{escaneandoCamara=false;}
         });
     }
     ponerModoActivo(); mostrarVentana('capturar'); void cargarListaTomas();
