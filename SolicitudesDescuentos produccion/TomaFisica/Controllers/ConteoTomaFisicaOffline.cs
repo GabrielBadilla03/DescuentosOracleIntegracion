@@ -272,7 +272,7 @@ WHERE ID_OPERACION = :id";
             };
             if (actual.HasValue)
                 return Conflict(new { ok = false, codigo = "CONTEO_EXISTENTE", cantidadRegistrada = actual,
-                    mensaje = "Ya existe un conteo confirmado para esta toma, localización, artículo y etapa. Se conserva el primero." });
+                    mensaje = $"Ya existe un conteo confirmado ({actual.Value.ToString(CultureInfo.InvariantCulture)}) para esta toma, localización, artículo y etapa. Se conserva el primero." });
 
             var origenKey = origenTexto;
             if (modo != "1" && origenKey.Length == 0)

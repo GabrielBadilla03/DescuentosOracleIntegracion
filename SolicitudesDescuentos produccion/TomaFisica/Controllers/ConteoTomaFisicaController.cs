@@ -256,7 +256,7 @@ public partial class ConteoTomaFisicaController : Controller
             };
             if (actual.HasValue)
                 return Conflict(new { ok = false, codigo = "CONTEO_EXISTENTE",
-                    mensaje = "Ya existe un conteo confirmado para esta toma, localización, artículo y etapa. Se conserva el primero.",
+                    mensaje = $"Ya existe un conteo confirmado ({actual.Value.ToString(CultureInfo.InvariantCulture)}) para esta toma, localización, artículo y etapa. Se conserva el primero.",
                     cantidadRegistrada = actual });
 
             // En etapas posteriores se conservan los datos registrados en Conteo 1
@@ -728,8 +728,8 @@ END;";
             bloqueo.BindByName = true;
             bloqueo.Transaction = (OracleTransaction)tx.GetDbTransaction();
             bloqueo.CommandText = @"SELECT COD_ARTICULO FROM TOMAFIS.INV_ARTICULO
-WHERE COD_ARTICULO = :articulo FOR UPDATE WAIT 20";
-            bloqueo.Parameters.Add("articulo", OracleDbType.Varchar2).Value = codigoArticulo;
+WHERE UPPER(TRIM(COD_ARTICULO)) = :articulo FOR UPDATE WAIT 20";
+            bloqueo.Parameters.Add("articulo", OracleDbType.Varchar2).Value = Normalizar(codigoArticulo);
             if (await bloqueo.ExecuteScalarAsync(ct) is null or DBNull)
                 return new BatchResult(false, "El artículo ya no existe.", null, null);
         }

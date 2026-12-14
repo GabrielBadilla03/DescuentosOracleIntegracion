@@ -125,6 +125,24 @@
             throw e;
         }
     }
+    // Leer y congelar el movimiento en una sola transacción de IndexedDB.
+    // No editar un payload cuyo envío puede haber sido recibido por Oracle.
+    async function tomarParaEnvio(k,id) {
+        const db = await abrir();
+        const tx = db.transaction('conteos','readwrite');
+        const done = terminado(tx);
+        const store = tx.objectStore('conteos');
+        const row = await request(store.get(id));
+        if (!row || row.clave !== k || !['pendiente','error','incierto'].includes(row.estado)) {
+            await done;
+            return null;
+        }
+        row.estado = 'incierto';
+        row.ultimoError = 'Envío en curso o pendiente de confirmación; conservar ID.';
+        store.put(row);
+        await done;
+        return row;
+    }
     async function actualizarEstado(id,estado,mensaje) {
         const db = await abrir();
         const tx = db.transaction('conteos','readwrite');
@@ -250,6 +268,6 @@
     }
     window.TomaOfflineDB = {
         abrir, clave, guardarPreparacion, listarPreparaciones, obtenerPreparacion,
-        listarConteos, guardarConteo, marcarParaEnvio, actualizarEstado, eliminarConteo, restaurarRespaldo, aplicarResultado
+        listarConteos, guardarConteo, marcarParaEnvio, tomarParaEnvio, actualizarEstado, eliminarConteo, restaurarRespaldo, aplicarResultado
     };
 })();

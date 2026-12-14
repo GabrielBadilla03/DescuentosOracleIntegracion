@@ -150,18 +150,26 @@ $('sincronizarIis').addEventListener('click',async()=>{
     try {
         // No existe conexión directa con la base. El POST llega al servidor IIS,
         // que ejecuta las validaciones y la transacción Oracle.
-        for(const op of pendientes){
+        for(const pendiente of pendientes){
+            // Congelar el payload antes de enviarlo. Un reintento mantiene el mismo ID.
+            const op=await DB.tomarParaEnvio(clave,pendiente.idOperacion);
+            if(!op) continue;
             informarEnvio('Sincronizando '+(ok+conflictos+errores+inciertos+1)+' de '+pendientes.length+'...');
             let respuesta, datos;
             try {
-                respuesta=await api('sincronizar',{method:'POST',
-                    headers:{'Content-Type':'application/json'},
-                    body:JSON.stringify({
-                        idOperacion:op.idOperacion,secuencia:op.secuencia,modo:op.modo,
-                        localiza:op.localiza,codigoArticulo:op.codigoArticulo,
-                        cantidad:op.cantidad,origen:op.origen,batch:op.batch
-                    })});
-                datos=await respuesta.json().catch(()=>null);
+                const body=JSON.stringify({
+                    idOperacion:op.idOperacion,secuencia:op.secuencia,modo:op.modo,
+                    localiza:op.localiza,codigoArticulo:op.codigoArticulo,
+                    cantidad:op.cantidad,origen:op.origen,batch:op.batch
+                });
+                for(let intento=0; intento<3; intento++){
+                    respuesta=await api('sincronizar',{method:'POST',
+                        headers:{'Content-Type':'application/json'},body});
+                    datos=await respuesta.json().catch(()=>null);
+                    if(respuesta.status!==503 || datos?.codigo!=='BLOQUEO_TEMPORAL' || intento===2) break;
+                    informarEnvio('Oracle ocupado; reintentando el mismo conteo sin duplicarlo...');
+                    await new Promise(resolve=>setTimeout(resolve,750*(intento+1)));
+                }
             } catch(e) {
                 detalleFallo = 'Sin respuesta del servidor: '+e.message;
                 await DB.actualizarEstado(op.idOperacion,'incierto',
@@ -175,6 +183,11 @@ $('sincronizarIis').addEventListener('click',async()=>{
             } else if(respuesta.status===409 || respuesta.status===404) {
                 await DB.actualizarEstado(op.idOperacion,'conflicto',datos?.mensaje||'Conflicto: no se sobrescribe.');
                 conflictos++;
+            } else if(respuesta.status===503 && datos?.codigo==='BLOQUEO_TEMPORAL') {
+                await DB.actualizarEstado(op.idOperacion,'incierto',datos.mensaje);
+                inciertos++;
+                // No detener el resto de los registros por un bloqueo temporal.
+                continue;
             } else if(respuesta.status===400) {
                 await DB.actualizarEstado(op.idOperacion,'error',datos?.mensaje||'Validación rechazada.');
                 errores++;

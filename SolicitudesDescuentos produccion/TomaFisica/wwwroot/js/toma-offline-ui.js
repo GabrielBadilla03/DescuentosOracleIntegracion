@@ -343,7 +343,7 @@
         estado.className = 'consulta-estado '+fila.estado;
         estado.textContent = fila.estado === 'oracle' ? 'Registrado en Oracle · solo consulta' :
             fila.estado === 'sincronizado' ? 'Sincronizado · solo consulta' :
-            fila.estado === 'conflicto' || fila.estado === 'incierto' ? 'Bloqueado: '+fila.estado :
+            fila.estado === 'conflicto' || fila.estado === 'incierto' ? 'Bloqueado: '+fila.estado+(fila.ultimoError?' · '+fila.ultimoError:'') :
             'Local: '+fila.estado;
         item.append(cabecera,descripcion,conteos,extra,estado);
         return item;
