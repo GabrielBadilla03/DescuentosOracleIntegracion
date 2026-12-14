@@ -57,3 +57,6 @@ Suba ese APK al directorio configurado en TomaFisica:DescargaAndroid del appsett
 8. Probar descarga de ZIP y APK en IIS, y las publicaciones Windows/web por separado.
 
 No hay conexión a Oracle desde Android. La base IndexedDB reside en el perfil privado WebView; desinstalar o borrar datos elimina los pendientes. Los respaldos exportados contienen datos de inventario: mantenerlos en almacenamiento seguro.
+
+## Escaneo por cámara (1.1.0)
+Los botones Escanear aparecen únicamente en Android (captura de localización, artículo y batch, y filtros de consulta). CameraX y ML Kit con modelo incluido funcionan sin red. Conceda el permiso de cámara al primer uso; denegarlo no impide digitar o usar Scan Wedge. Encuadre un solo código, active la linterna si hace falta o cancele sin cambiar el campo. Al leer, se reutiliza Enter: localización/artículo avanzan tras validar, batch confirma el conteo si los datos anteriores son válidos y los filtros consultan. Pruebe en modo avión, permiso denegado, códigos con ceros iniciales, varios códigos en vista, cancelación y actualización sin borrar datos. Para distribución aumente versionCode si la versión instalada ya tiene un código igual o superior y use la misma firma.

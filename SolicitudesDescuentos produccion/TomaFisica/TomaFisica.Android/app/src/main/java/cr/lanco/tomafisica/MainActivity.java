@@ -18,12 +18,12 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String INICIO = "https://" + HOST + "/assets/offline/conteos.html";
-    private static final int ABRIR = 100, GUARDAR = 101;
+    private static final int ABRIR = 100, GUARDAR = 101, ESCANEAR = 102;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private RemoteToma remote;
     private WebView web;
     private ValueCallback<Uri[]> elegirArchivo;
-    private String guardarId, guardarContenido;
+    private String guardarId, guardarContenido, escanearId;
 
     private static boolean origenLocal(Uri uri) {
         return uri != null && "https".equals(uri.getScheme()) && HOST.equals(uri.getHost()) &&
@@ -119,6 +119,24 @@ public final class MainActivity extends Activity {
             });
         }
 
+        @JavascriptInterface public void escanear(String id, String campo) {
+            if (id == null || !id.matches("[0-9]{1,16}")) return;
+            final String titulo;
+            if ("localiza".equals(campo) || "consultaLocaliza".equals(campo)) titulo="Escanear localización";
+            else if ("codigo".equals(campo) || "consultaCodigo".equals(campo)) titulo="Escanear artículo";
+            else if ("batch".equals(campo)) titulo="Escanear batch";
+            else { responder(id,400,"Campo de escaneo inválido."); return; }
+            runOnUiThread(() -> {
+                if (escanearId != null) { responder(id,409,"Ya hay un escaneo en curso."); return; }
+                if (isFinishing() || isDestroyed()) return;
+                escanearId=id;
+                Intent i=new Intent(MainActivity.this,ScannerActivity.class);
+                i.putExtra(ScannerActivity.EXTRA_TITULO,titulo);
+                try { startActivityForResult(i,ESCANEAR); }
+                catch (Exception e) { escanearId=null; responder(id,500,"No se pudo abrir la cámara."); }
+            });
+        }
+
         @JavascriptInterface public void guardar(String id, String nombre, String json) {
             if (id == null || !id.matches("[0-9]{1,16}")) return;
             if (nombre == null || !nombre.matches("toma-[0-9]+-conteo-[123]-(respaldo|para-sincronizar)\\.json") ||
@@ -144,6 +162,16 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int req, int result, Intent data) {
         super.onActivityResult(req,result,data);
         Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
+        if (req == ESCANEAR) {
+            String id=escanearId; escanearId=null;
+            if (id == null) return;
+            String valor=data==null?null:data.getStringExtra(ScannerActivity.EXTRA_CODIGO);
+            String error=data==null?null:data.getStringExtra(ScannerActivity.EXTRA_ERROR);
+            if (result == RESULT_OK && valor != null && !valor.isEmpty())
+                responder(id,200,valor);
+            else responder(id,400,error==null?"":error);
+            return;
+        }
         if (req == ABRIR) {
             ValueCallback<Uri[]> cb=elegirArchivo; elegirArchivo=null;
             if (cb != null) cb.onReceiveValue(uri != null && "content".equals(uri.getScheme()) ?
@@ -177,7 +205,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         if (elegirArchivo != null) elegirArchivo.onReceiveValue(null);
         elegirArchivo=null;
-        guardarId=null; guardarContenido=null;
+        guardarId=null; guardarContenido=null; escanearId=null;
         executor.shutdown();
         if (web != null) {
             web.removeJavascriptInterface("TomaAndroid");

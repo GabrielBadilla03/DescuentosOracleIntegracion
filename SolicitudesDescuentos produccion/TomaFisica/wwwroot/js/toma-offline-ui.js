@@ -19,11 +19,12 @@
     const filaKey = (l,a) => upper(l) + '|' + upper(a);
     let snapshot = null, preparando = false, sincronizando = false, filas = [];
     let preparaciones = [], guardandoLocal = false, temporizadorLocal = null, articuloPrecargado = '';
+    let escaneandoCamara = false;
     const selectoresPreparados = [ ['preparacion','consecutivoPreparada','buscarTomaPreparada','mensajeTomaPreparada'],
         ['selectTomaCaptura','consecutivoCaptura','buscarTomaCaptura','mensajeTomaCaptura'],
         ['selectTomaConsulta','consecutivoConsulta','buscarTomaConsulta','mensajeTomaConsulta'] ];
     function etapaNombre(modo) { return String(modo)==='3'?'Verificación':'Conteo '+modo; }
-    function bloquearCambioToma() { return preparando || sincronizando || guardandoLocal || $('sincronizarIis').disabled; }
+    function bloquearCambioToma() { return preparando || sincronizando || guardandoLocal || escaneandoCamara || $('sincronizarIis').disabled; }
     function sincronizarSelectores(key) {
         const p=preparaciones.find(x=>x.clave===key);
         for (const [sel,entrada] of selectoresPreparados) {
@@ -611,7 +612,7 @@
     }
     async function guardar(e) {
         e.preventDefault();
-        if (preparando || sincronizando || guardandoLocal || $('sincronizarIis').disabled) return;
+        if (bloquearCambioToma()) return;
         clearTimeout(temporizadorLocal); temporizadorLocal=null;
         guardandoLocal=true;
         try {
@@ -842,6 +843,68 @@
     $('batch').addEventListener('input', event => {
         event.target.value = upper(event.target.value);
     });
+    // Botones únicamente para el APK. El lector físico y la entrada manual
+    // mantienen su comportamiento habitual. Se reutilizan los eventos Enter.
+    if (esAndroid && typeof window.TomaAndroid.escanear === 'function') {
+        const campos = [
+            ['localiza','localización'], ['codigo','artículo'], ['batch','batch'],
+            ['consultaLocaliza','localización'], ['consultaCodigo','artículo']
+        ];
+        for (const [id,nombre] of campos) {
+            const campo=$(id);
+            const etiqueta=campo.parentElement.querySelector('label');
+            if (!etiqueta) continue;
+            const fila=document.createElement('div');
+            fila.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;margin-bottom:3px';
+            etiqueta.before(fila);
+            fila.append(etiqueta);
+            const boton=document.createElement('button');
+            boton.type='button';
+            boton.textContent='Escanear';
+            boton.setAttribute('aria-label','Escanear '+nombre+' con cámara');
+            boton.style.cssText='background:#b8202b;color:#fff;border:0;border-radius:5px;min-height:36px;padding:5px 9px;font-size:13px;font-weight:600;flex:none';
+            fila.append(boton);
+            // No provocar blur/auto-guardado al tocar el botón del escáner.
+            boton.addEventListener('pointerdown', e=>e.preventDefault());
+            boton.addEventListener('click', async ()=>{
+                const consulta=id.startsWith('consulta');
+                const mensajeId=consulta?'mensajeConsultaLocal':'mensajeCaptura';
+                if (bloquearCambioToma() || !snapshot || campo.disabled) {
+                    mensaje(mensajeId,'Seleccione una toma y termine la operación actual.','error'); return;
+                }
+                const indice=pasosCaptura.indexOf(id);
+                clearTimeout(temporizadorLocal); temporizadorLocal=null;
+                if (!consulta && indice>0 && !validarHasta(indice-1)) return;
+                const clave=snapshot.clave;
+                const loc=$('localiza').value, cod=$('codigo').value;
+                const paso=consulta?'pasoConsulta':'pasoCaptura';
+                escaneandoCamara=true; boton.disabled=true;
+                let valor;
+                try {
+                    valor=await window.TomaAndroidEscanear(id);
+                } catch(e) {
+                    mensaje(mensajeId,e.message,'error'); return;
+                } finally {
+                    escaneandoCamara=false; boton.disabled=false;
+                }
+                if (valor===null) return; // cancelar no cambia ningún dato
+                if (snapshot?.clave!==clave || $(paso).hidden ||
+                    (!consulta && (loc!==$('localiza').value || cod!==$('codigo').value))) {
+                    mensaje(mensajeId,'Cambió el contexto del conteo; escanee nuevamente.','error'); return;
+                }
+                if (bloquearCambioToma()) return;
+                // Conservar ceros iniciales; no convertir a número ni truncar.
+                const max=campo.maxLength>0?campo.maxLength:100;
+                if (typeof valor!=='string'||!valor.trim()||valor.length>max||/[\x00-\x1f\x7f]/.test(valor)) {
+                    mensaje(mensajeId,'El código escaneado no es válido para este campo (máximo '+max+' caracteres).','error');
+                    return;
+                }
+                campo.value=valor;
+                campo.dispatchEvent(new Event('input',{bubbles:true}));
+                campo.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));
+            });
+        }
+    }
     if (esLocal) {
         $('sincronizar').hidden = true;
         $('instruccionLocal').hidden = false;

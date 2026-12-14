@@ -7,8 +7,8 @@ def uri = new URI(servidor)
 if (!(uri.scheme in ['http','https']) || !uri.host || uri.userInfo || uri.query || uri.fragment)
     throw new GradleException('servidorWeb debe ser una URL HTTP(S) base de IIS.')
 if (!servidor.endsWith('/')) servidor += '/'
-def versionApp = providers.gradleProperty('versionApp').orElse('1.0.0').get()
-def codigoVersion = providers.gradleProperty('codigoVersion').orElse('1').get().toInteger()
+def versionApp = providers.gradleProperty('versionApp').orElse('1.1.0').get()
+def codigoVersion = providers.gradleProperty('codigoVersion').orElse('2').get().toInteger()
 def firma = ['TOMA_KEYSTORE','TOMA_STORE_PASSWORD','TOMA_KEY_ALIAS','TOMA_KEY_PASSWORD'].collectEntries { [(it): System.getenv(it)] }
 def firmar = firma.values().every { it != null && !it.isEmpty() }
 
@@ -74,4 +74,10 @@ tasks.configureEach {
 }
 dependencies {
     implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.activity:activity:1.9.3'
+    implementation 'androidx.camera:camera-camera2:1.4.2'
+    implementation 'androidx.camera:camera-lifecycle:1.4.2'
+    implementation 'androidx.camera:camera-view:1.4.2'
+    // Modelo empaquetado: no depende de descargar modelos en el dispositivo.
+    implementation 'com.google.mlkit:barcode-scanning:17.3.0'
 }
