@@ -38,6 +38,61 @@ namespace TomaFisica.Controllers
             return View();
         }
 
+        // Descarga autenticada de un ZIP preparado por el administrador.
+        // No se reciben nombres ni rutas desde la solicitud HTTP.
+        [HttpGet]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public IActionResult DescargarAppLocal(
+            [FromServices] IWebHostEnvironment ambiente,
+            [FromServices] ILogger<TomaFisicaController> logger)
+        {
+            var carpeta = _configuration["TomaFisica:DescargaLocal:Carpeta"]?.Trim();
+            var nombre = _configuration["TomaFisica:DescargaLocal:NombreArchivo"]?.Trim();
+
+            IActionResult Avisar(string mensaje)
+            {
+                TempData["MensajeDescargaLocal"] = mensaje;
+                return RedirectToAction(nameof(Menu));
+            }
+
+            if (string.IsNullOrWhiteSpace(carpeta) ||
+                string.IsNullOrWhiteSpace(nombre) ||
+                nombre.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                nombre.Contains('/') || nombre.Contains('\\') ||
+                !string.Equals(Path.GetExtension(nombre), ".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                logger.LogWarning("Configuración inválida de TomaFisica:DescargaLocal.");
+                return Avisar("La descarga de la aplicación local no está configurada. Consulte al administrador.");
+            }
+
+            try
+            {
+                // Las rutas relativas se resuelven respecto a la carpeta del sitio IIS.
+                var directorio = Path.GetFullPath(carpeta, ambiente.ContentRootPath);
+                var ruta = Path.Combine(directorio, nombre);
+
+                // Transmitir el archivo sin cargar todo el ZIP en memoria.
+                // Se permite reemplazarlo mediante renombrado mientras hay descargas abiertas.
+                var archivo = new FileStream(ruta, FileMode.Open, FileAccess.Read,
+                    FileShare.Read | FileShare.Delete, 64 * 1024, useAsync: true);
+
+                return File(archivo, "application/zip", nombre, enableRangeProcessing: true);
+            }
+            catch (FileNotFoundException)
+            {
+                return Avisar("La aplicación local todavía no está disponible para descargar. Consulte al administrador.");
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return Avisar("La aplicación local todavía no está disponible para descargar. Consulte al administrador.");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                logger.LogError(ex, "No se pudo abrir el ZIP configurado para TomaFisica.Local.");
+                return Avisar("No se pudo descargar la aplicación local. Inténtelo nuevamente o consulte al administrador.");
+            }
+        }
+
         [HttpGet]
         public IActionResult Index()
         {

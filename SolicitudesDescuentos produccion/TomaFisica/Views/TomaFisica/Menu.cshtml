@@ -76,6 +76,13 @@
                 }
             </div>
 
+            @if (TempData["MensajeDescargaLocal"] is string mensajeDescarga)
+            {
+                <div class="alert alert-warning" role="alert">
+                    @mensajeDescarga
+                </div>
+            }
+
             <div class="d-grid gap-2">
 
                 <a asp-controller="TomaFisica"
@@ -100,6 +107,12 @@
                    asp-action="Index"
                    class="btn btn-danger toma-menu-opcion">
                     Conteos de Toma Física
+                </a>
+
+                <a asp-controller="TomaFisica"
+                   asp-action="DescargarAppLocal"
+                   class="btn btn-outline-danger toma-menu-opcion">
+                    Descargar aplicación local (.zip)
                 </a>
 
             </div>
