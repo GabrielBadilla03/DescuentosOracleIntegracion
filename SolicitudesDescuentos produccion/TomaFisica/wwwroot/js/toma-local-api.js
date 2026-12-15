@@ -114,6 +114,7 @@ $('prepararTomaIis').addEventListener('click',async()=>{
     $('prepararTomaIis').disabled=true;
     aviso('Descargando datos de captura desde IIS...');
     try {
+        await DB.comprobarNuevaDescarga();
         const datos=await leer(await api('preparar?secuencia='+secuencia+'&modo='+modo));
         const estado=await leer(await api('estado'));
         if (norm(estado.usuario)!==norm(datos.usuario) ||

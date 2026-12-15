@@ -492,8 +492,9 @@
                         <div class="fw-bold">Usuarios de la toma y reparto de reconteos</div>
                         <button id="btnActualizarReparto" class="btn btn-outline-secondary btn-sm" type="button">Actualizar reparto</button>
                     </div>
-                    <p class="small text-muted mt-2 mb-1">Seleccione los usuarios participantes. Después de completar los conteos y cargar la verificación, genere un reparto equilibrado de las líneas con diferencias. No se asignan líneas a sus autores conocidos.</p>
+                    <p class="small text-muted mt-2 mb-1">Seleccione los usuarios participantes. Después de completar los conteos y cargar la verificación, genere un reparto equilibrado de las líneas con diferencias. Solo participan los usuarios marcados; no se asignan líneas a sus autores. Si un seleccionado originó el 30% o más de las líneas con diferencias, se mostrará una advertencia.</p>
                     <div id="alertaReparto" role="status" class="small"></div>
+                     <div id="alertasUsuariosSeleccionados" class="alert alert-warning py-2 mt-2" role="alert" hidden></div>
                     <div class="table-responsive mt-2">
                         <table class="table table-sm align-middle">
                             <thead><tr><th>Participa</th><th>Usuario</th><th>Descripción</th><th>Origen de diferencias</th><th>Asignadas</th><th>Completadas</th></tr></thead>
@@ -980,6 +981,13 @@
         porId('btnGenerarReparto').disabled=bloqueado||ultimaToma?.estado!=='L'||!repartoActual?.listo;
         for(const check of porId('usuariosReparto').querySelectorAll('input'))check.disabled=bloqueado||ultimaToma?.estado!=='L';
     }
+    function actualizarAlertasSeleccionadas(){
+        const elegidos=new Set([...porId('usuariosReparto').querySelectorAll('input:checked')].map(x=>String(x.value).trim().toUpperCase()));
+        const alertas=(repartoActual?.estadisticas||[]).filter(x=>x.alerta&&elegidos.has(x.usuario));
+        const el=porId('alertasUsuariosSeleccionados');
+        el.hidden=!alertas.length;
+        el.textContent=alertas.length?'Usuarios seleccionados con 30% o más de diferencias: '+alertas.map(x=>x.usuario+' ('+x.porcentaje+'%)').join(', ')+'. Puede quitarlos antes de generar.':'';
+    }
     async function cargarReparto() {
         if(!secuenciaConsulta||!ultimaToma)return;
         const secuencia=secuenciaConsulta, version=++versionReparto;
@@ -1001,6 +1009,11 @@
                 const st=estad.get(String(u.codigo).trim().toUpperCase()), td=tr.insertCell();
                 td.textContent=st?st.cantidad+' ('+st.porcentaje+'%)':'0';
                 if(st?.alerta)td.className='text-danger fw-bold';
+                check.addEventListener('change',()=>{
+                    if(check.checked&&st?.alerta)
+                        mostrarMensaje(porId('mensajeReparto'),'Atención: '+u.codigo+' originó '+st.porcentaje+'% de las diferencias (30% o más). Puede excluirlo desmarcando su casilla.','error');
+                    actualizarAlertasSeleccionadas();
+                });
                 tr.insertCell().textContent=u.asignadas;tr.insertCell().textContent=u.completas;
             }
             for(const tarea of data.sinAsignar||[]){
@@ -1012,6 +1025,7 @@
                 for(const v of [tarea.usuario,tarea.localiza,tarea.articulo,'T'+tarea.modo,tarea.completa?'Completado':'Pendiente',tarea.cantidad??'—'])
                     tr.insertCell().textContent=v;
             }
+            actualizarAlertasSeleccionadas();
             const alertas=(data.estadisticas||[]).filter(x=>x.alerta);
             const mensaje='Líneas con diferencias: '+data.total+' · Pendientes: '+data.pendientes+
                 ' · Completadas: '+data.completas+' · Sin asignar: '+(data.sinAsignar||[]).length+' · Sin autor comprobable: '+data.sinAutor+

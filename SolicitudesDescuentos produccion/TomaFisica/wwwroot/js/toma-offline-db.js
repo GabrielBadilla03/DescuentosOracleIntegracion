@@ -63,45 +63,36 @@
             throw new Error('El paquete recibido del servidor está incompleto. No se guardó.');
         const db = await abrir();
         const dato = {...s, clave:clave(s)};
-        const tx = db.transaction(['preparaciones','conteos'], 'readwrite');
-        const done = terminado(tx);
-        const store = tx.objectStore('conteos');
-        const ps=tx.objectStore('preparaciones');
-        if(dato.reconteoCiego){
-            if(!Array.isArray(dato.asignaciones)||dato.detalles.length!==0){
-                tx.abort();await done.catch(()=>{});throw new Error('Paquete de reconteo inválido.');
-            }
+        const tx=db.transaction(['preparaciones','conteos','codigosPendientes'],'readwrite');
+        const done=terminado(tx), ps=tx.objectStore('preparaciones'), store=tx.objectStore('conteos'), cs=tx.objectStore('codigosPendientes');
+        try {
+            if(dato.reconteoCiego&&(!Array.isArray(dato.asignaciones)||dato.detalles.length!==0))
+                throw new Error('Paquete de reconteo inválido.');
             const todas=await request(ps.getAll());
-            const identidad=x=>[x.usuario,x.cia,x.sucursal,x.secuencia].map(v=>String(v).trim().toUpperCase()).join('|');
-            for(const previa of todas.filter(x=>identidad(x)===identidad(dato))){
-                const ops=await request(store.index('por_preparacion').getAll(previa.clave));
-                if(ops.some(x=>['pendiente','error','incierto'].includes(x.estado)&&
-                    (!previa.reconteoCiego||x.tipoOperacion!=='RECONTEO'||previa.clave!==dato.clave||
-                        !dato.asignaciones.some(a=>a.idAsignacion===x.idAsignacion)))) {
-                    tx.abort();await done.catch(()=>{});throw new Error('Hay operaciones anteriores sin confirmar. Revise Enviar y resuelva los pendientes antes de descargar.');
-                }
-                for(const x of ops)if(!['pendiente','error','incierto'].includes(x.estado))store.delete(x.idOperacion);
-                if(previa.clave!==dato.clave)ps.delete(previa.clave);
-            }
-        }
-        const anteriores = await request(store.index('por_preparacion').getAll(dato.clave));
-        // Nunca sustituir la referencia de una corrección que puede estar en vuelo.
-        if (anteriores.some(x=>x.tipoOperacion==='CORRECCION' && ['pendiente','error','incierto'].includes(x.estado))) {
-            tx.abort(); await done.catch(()=>{});
-            throw new Error('Sincronice las correcciones pendientes antes de descargar nuevamente esta toma.');
-        }
-        // Retirar una corrección rechazada al refrescar su referencia. Conservar
-        // los conteos normales confirmados hasta que el servidor los incluya.
-        const referencias=new Map(dato.detalles.map(x=>[filaKey(dato.clave,x.localiza,x.articulo),x]));
-        for(const r of anteriores) {
-            const ref=referencias.get(filaKey(dato.clave,r.localiza,r.codigoArticulo));
-            if((r.estado==='sincronizado' && ref?.['conteo'+r.modo]!=null) ||
-                (r.tipoOperacion==='CORRECCION'&&r.estado==='conflicto')) store.delete(r.idOperacion);
-        }
-        tx.objectStore('preparaciones').put(dato);
-        await done; // Confirmación duradera ANTES de permitir trabajar sin conexión.
-        return dato.clave;
+            const ops=await request(store.getAll());
+            const codigos=await request(cs.getAll());
+            // Nunca sustituir una toma (ni su etapa o usuario) con envíos sin confirmar.
+            // Incluye conflictos: se deben revisar y descartar explícitamente si procede.
+            if(ops.some(x=>x.estado!=='sincronizado')||codigos.some(x=>x.estado!=='sincronizado'))
+                throw new Error('Hay datos de la toma anterior sin confirmar. Sincronice o resuelva los conflictos en Enviar antes de descargar otra toma.');
+            // La descarga ya fue recibida y validada. Reemplazo atómico: si
+            // falla IndexedDB, se conserva íntegra la preparación anterior.
+            for(const previa of todas)ps.delete(previa.clave);
+            for(const x of ops)store.delete(x.idOperacion);
+            for(const x of codigos)cs.delete(x.idOperacion);
+            ps.put(dato);
+            await done;
+            return dato.clave;
+        }catch(e){try{tx.abort()}catch{} await done.catch(()=>{});throw e;}
     }
+    async function comprobarNuevaDescarga(){
+        const db=await abrir(),tx=db.transaction(['conteos','codigosPendientes'],'readonly');
+        const operaciones=await request(tx.objectStore('conteos').getAll());
+        const codigos=await request(tx.objectStore('codigosPendientes').getAll());
+        if([...operaciones,...codigos].some(x=>x.estado!=='sincronizado'))
+            throw new Error('Sincronice los datos de la toma guardada antes de descargar otra. Si hay conflictos, revíselos en Enviar.');
+    }
+
     async function listarPreparaciones() {
         const db = await abrir();
         const tx = db.transaction('preparaciones', 'readonly');
@@ -313,6 +304,9 @@
         const codigoStore=tx.objectStore('codigosPendientes');
         let nuevos = 0, nuevosCodigos=0;
         try {
+            const otras=await request(prepStore.getAll());
+            if(otras.some(x=>x.clave!==k))
+                throw new Error('Solo se admite una toma guardada. Descargue la toma correspondiente después de sincronizar la anterior.');
             const existePrep = await request(prepStore.get(k));
             // Si ya hay una preparación, conservarla; nunca sobrescribir
             // catálogos más recientes por un respaldo antiguo.
@@ -439,7 +433,7 @@
     }
     window.TomaOfflineDB = {
         listarCodigosPendientes, guardarCodigoPendiente, eliminarCodigoPendiente, estadoCodigoPendiente, listarCodigosIdentidad,
-        abrir, clave, guardarPreparacion, listarPreparaciones, obtenerPreparacion,
+        abrir, clave, guardarPreparacion, comprobarNuevaDescarga, listarPreparaciones, obtenerPreparacion,
         listarConteos, guardarConteo, guardarCorreccion, guardarReconteo, marcarParaEnvio, tomarParaEnvio, actualizarEstado, eliminarConteo, restaurarRespaldo, aplicarResultado
     };
 })();

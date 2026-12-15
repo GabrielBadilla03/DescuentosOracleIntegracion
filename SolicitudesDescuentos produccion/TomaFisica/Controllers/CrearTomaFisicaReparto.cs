@@ -89,7 +89,7 @@ public partial class CrearTomaFisicaController
             .ToDictionary(g=>g.Key,g=>g.Count());
         var estadisticas=conteo.Where(x=>x.Key.Length>0).OrderByDescending(x=>x.Value)
             .Select(x=>new { usuario=x.Key, cantidad=x.Value, porcentaje=total==0?0m:Math.Round(100m*x.Value/total,1),
-                alerta=total>0 && 100m*x.Value/total>=40m }).ToList();
+                alerta=total>0 && 100m*x.Value/total>=30m }).ToList();
         var clavesTareas=tareas.Select(x=>(Normalizar(x.COD_ARTICULO),Normalizar(x.LOCALIZA))).ToHashSet();
         var sinAsignar=plan.Candidatos.Where(x=>!clavesTareas.Contains((Normalizar(x.Detalle.COD_ARTICULO),Normalizar(x.Detalle.LOCALIZA))))
             .Select(x=>new {articulo=x.Detalle.COD_ARTICULO,localiza=x.Detalle.LOCALIZA,
@@ -151,19 +151,21 @@ public partial class CrearTomaFisicaController
                 var terminadas=completas.Select(x=>(Normalizar(x.COD_ARTICULO),Normalizar(x.LOCALIZA))).ToHashSet();
                 var carga=elegidos.ToDictionary(x=>x.Codigo,x=>completas.Count(t=>Normalizar(t.COD_USUARIO)==Normalizar(x.Codigo)));
                 var candidatos=plan.Candidatos.Where(x=>!terminadas.Contains((Normalizar(x.Detalle.COD_ARTICULO),Normalizar(x.Detalle.LOCALIZA))))
-                    .Select(x=>new { Candidato=x, Elegibles=elegidos.Where(u=>x.AutorCompleto && !x.Autores.Contains(Normalizar(u.Codigo))).ToList() })
-                    .OrderBy(x=>x.Elegibles.Count).ThenBy(x=>x.Candidato.Detalle.LOCALIZA).ThenBy(x=>x.Candidato.Detalle.COD_ARTICULO);
-                foreach(var item in candidatos)
+                    .Select(x=>new { Candidato=x, Elegibles=elegidos.Where(u=>x.AutorCompleto && !x.Autores.Contains(Normalizar(u.Codigo))).Select(u=>u.Codigo).ToList() })
+                    .OrderBy(x=>x.Elegibles.Count).ThenBy(x=>x.Candidato.Detalle.LOCALIZA).ThenBy(x=>x.Candidato.Detalle.COD_ARTICULO).ToList();
+                sinAsignar=candidatos.Count(x=>x.Elegibles.Count==0);
+                // No publicar un reparto parcial ni incorporar usuarios que el administrador no eligió.
+                if(sinAsignar>0)
+                    return Conflict(new {ok=false,mensaje=$"Hay {sinAsignar} líneas sin participante elegible. Agregue usuarios distintos de sus autores o revise el historial. No se modificó el reparto anterior.",sinAsignar});
+                var asignaciones=EquilibrarReparto(candidatos.Select(x=>x.Elegibles).ToList(),carga);
+                for(int i=0;i<candidatos.Count;i++)
                 {
-                    var elegido=item.Elegibles.OrderBy(u=>carga[u.Codigo]).ThenBy(u=>u.Codigo,StringComparer.Ordinal).FirstOrDefault();
-                    if(elegido==null){sinAsignar++;continue;}
-                    var d=item.Candidato.Detalle;
+                    var d=candidatos[i].Candidato.Detalle;
                     nuevas.Add(new INV_TOMA_DIF_ASIG {
                         ID_ASIGNACION=Guid.NewGuid().ToString("D"),SECUENCIA=secuencia,COD_LOTE=LotePredeterminado,
-                        COD_ARTICULO=d.COD_ARTICULO,LOCALIZA=d.LOCALIZA,COD_USUARIO=elegido.Codigo,
+                        COD_ARTICULO=d.COD_ARTICULO,LOCALIZA=d.LOCALIZA,COD_USUARIO=asignaciones[i],
                         USUARIO_ORIGINAL=d.COD_USUARIO,MODO=tipo is "2" or "3"?"2":"1",
                         T1_ORIGINAL=d.CONTEO1,T2_ORIGINAL=d.CONTEO2,T3_ORIGINAL=d.CONTEO3,FECHA_ASIG=DateTime.Now});
-                    carga[elegido.Codigo]++;
                 }
                 // No destruir reparto previo si no se pudo generar ningún trabajo nuevo.
                 if(nuevas.Count==0 && (sinAsignar>0 || plan.SinUbicacion>0 || tareas.Any(x=>!x.FECHA_CONTEO.HasValue)))
@@ -192,4 +194,59 @@ public partial class CrearTomaFisicaController
             return StatusCode(500,new {ok=false,mensaje="No se guardó el reparto. Revise la instalación de las tablas de reconteo."});
         }
     }
+    // Asignación inicial de menor carga. Luego buscar caminos de reasignación
+    // para reducir desequilibrios sin violar ninguna restricción de autor.
+    // Cada camino reduce estrictamente la suma de cuadrados de cargas.
+    private static string[] EquilibrarReparto(List<List<string>> elegibles, Dictionary<string,int> carga)
+    {
+        var asignadas=new string[elegibles.Count];
+        var porUsuario=carga.Keys.ToDictionary(u=>u,u=>new HashSet<int>());
+        for(int i=0;i<elegibles.Count;i++)
+        {
+            var u=elegibles[i].OrderBy(x=>carga[x]).ThenBy(x=>x,StringComparer.Ordinal).First();
+            asignadas[i]=u;porUsuario[u].Add(i);carga[u]++;
+        }
+        bool movido;
+        do
+        {
+            movido=false;
+            foreach(var origen in carga.Keys.OrderByDescending(x=>carga[x]).ThenBy(x=>x,StringComparer.Ordinal).ToList())
+            {
+                var cola=new Queue<string>();
+                var visitados=new HashSet<string>(StringComparer.Ordinal){origen};
+                var previo=new Dictionary<string,(string Usuario,int Linea)>(StringComparer.Ordinal);
+                cola.Enqueue(origen);
+                string? destino=null;
+                while(cola.Count>0 && destino==null)
+                {
+                    var u=cola.Dequeue();
+                    foreach(var linea in porUsuario[u].OrderBy(x=>x))
+                    {
+                        foreach(var v in elegibles[linea].OrderBy(x=>carga[x]).ThenBy(x=>x,StringComparer.Ordinal))
+                        {
+                            if(!visitados.Add(v))continue;
+                            previo[v]=(u,linea);
+                            if(carga[origen]-carga[v]>=2){destino=v;break;}
+                            cola.Enqueue(v);
+                        }
+                        if(destino!=null)break;
+                    }
+                }
+                if(destino==null)continue;
+                var actual=destino;
+                while(actual!=origen)
+                {
+                    var paso=previo[actual];
+                    porUsuario[paso.Usuario].Remove(paso.Linea);
+                    porUsuario[actual].Add(paso.Linea);
+                    asignadas[paso.Linea]=actual;
+                    actual=paso.Usuario;
+                }
+                carga[origen]--;carga[destino]++;
+                movido=true;break;
+            }
+        }while(movido);
+        return asignadas;
+    }
+
 }
