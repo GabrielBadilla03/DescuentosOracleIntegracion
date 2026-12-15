@@ -88,12 +88,18 @@
                         <select id="artTipo" name="TipoInventario" class="form-select" required></select>
                     </div>
                     <div>
-                        <label for="artCategoria">Categoría</label>
-                        <select id="artCategoria" name="Categoria" class="form-select" required></select>
+                        <label for="artBuscarSubcategoria">Buscar subcategoría</label>
+                        <input id="artBuscarSubcategoria" class="form-control" type="search"
+                               maxlength="100" placeholder="Digite el nombre de la subcategoría"
+                               autocomplete="off" aria-controls="artSubcategoria" />
+                        <div class="small text-muted mt-1" id="artResultadoSubcategoria" role="status"></div>
                     </div>
                     <div>
                         <label for="artSubcategoria">Subcategoría</label>
-                        <select id="artSubcategoria" name="Subcategoria" class="form-select" required></select>
+                        <select id="artSubcategoria" class="form-select" required aria-describedby="artCategoriaAsociada"></select>
+                        <div class="small text-muted mt-1" id="artCategoriaAsociada" role="status">Categoría asociada: —</div>
+                        <input type="hidden" id="artCategoria" name="Categoria" />
+                        <input type="hidden" id="artSubcategoriaValor" name="Subcategoria" />
                     </div>
                     <div>
                         <label for="artUnidad">Unidad de negocio</label>
@@ -221,18 +227,46 @@
             catalogos = await leerRespuesta(await fetch(urlCatalogos, {headers:{Accept:'application/json'}}));
         }
     }
-    function ponerSubcategorias(categoria, valor) {
-        const lista = (catalogos?.subcategorias || [])
-            .filter(x => String(x.categoria || '').toUpperCase() === String(categoria || '').toUpperCase())
-            .map(x => x.subcategoria);
-        ponerOpciones('artSubcategoria', lista, valor, false);
+    const normalizarBusqueda = valor => String(valor ?? '').trim().normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '').toUpperCase();
+    const normalizarClave = valor => String(valor ?? '').trim().toUpperCase();
+    const claveSubcategoria = par => JSON.stringify([normalizarClave(par.categoria), normalizarClave(par.subcategoria)]);
+    function buscarSubcategorias(lista, texto) {
+        const palabras = normalizarBusqueda(texto).split(/\s+/).filter(Boolean);
+        // Solo se busca en el nombre de la subcategoría, nunca en la categoría.
+        return lista.filter(x => palabras.every(p => normalizarBusqueda(x.subcategoria).includes(p)))
+            .sort((a,b) => a.subcategoria.localeCompare(b.subcategoria,'es') ||
+                a.categoria.localeCompare(b.categoria,'es'));
+    }
+    function actualizarCategoriaAsociada() {
+        const clave = $('artSubcategoria').value;
+        const par = (catalogos?.subcategorias || []).find(x => claveSubcategoria(x) === clave);
+        $('artCategoria').value = par?.categoria ?? '';
+        $('artSubcategoriaValor').value = par?.subcategoria ?? '';
+        $('artCategoriaAsociada').textContent = 'Categoría asociada: ' + (par?.categoria || '—');
+        $('artSubcategoria').setCustomValidity(par ? '' : 'Seleccione una subcategoría del catálogo.');
+    }
+    function ponerSubcategorias(seleccion = '') {
+        const select = $('artSubcategoria');
+        const lista = buscarSubcategorias(catalogos?.subcategorias || [], $('artBuscarSubcategoria').value);
+        select.replaceChildren();
+        opcion(select, '', lista.length ? 'Seleccione una subcategoría...' : 'Sin coincidencias');
+        // El par completo identifica la selección, incluso si hay nombres
+        // de subcategoría repetidos en categorías distintas.
+        for (const par of lista)
+            opcion(select, claveSubcategoria(par), par.subcategoria + ' — ' + par.categoria);
+        select.value = seleccion && lista.some(x => claveSubcategoria(x) === seleccion) ? seleccion : '';
+        $('artResultadoSubcategoria').textContent = lista.length + (lista.length === 1 ? ' resultado' : ' resultados');
+        actualizarCategoriaAsociada();
     }
     function configurarListas(articulo) {
         const a = articulo || {};
         ponerOpciones('artMedida', catalogos.medidas || [], a.medida, false);
         ponerOpciones('artTipo', catalogos.tipos || [], a.tipoInventario, false);
-        ponerOpciones('artCategoria', catalogos.categorias || [], a.categoria, false);
-        ponerSubcategorias(a.categoria, a.subcategoria);
+        $('artBuscarSubcategoria').value = a.subcategoria || '';
+        ponerSubcategorias(a.categoria && a.subcategoria ? claveSubcategoria(a) : '');
+        if (a.subcategoria && !$('artSubcategoria').value)
+            $('artCategoriaAsociada').textContent = 'La relación actual no existe en el catálogo. Seleccione una subcategoría válida.';
         ponerOpciones('artOrigen', catalogos.origenes || [], a.origen, true);
     }
     async function nuevoArticulo() {
@@ -244,7 +278,7 @@
             $('artCodigo').readOnly = false;
             $('artCodigo').value = '';
             $('tituloArticulo').textContent = 'Agregar artículo';
-            $('ayudaArticulo').textContent = 'Digite un código nuevo y seleccione tipo, categoría y subcategoría de sus listas.';
+            $('ayudaArticulo').textContent = 'Digite un código nuevo, seleccione el tipo y busque la subcategoría. La categoría se asigna automáticamente.';
             $('btnGuardarArticulo').textContent = 'Crear artículo';
             $('artMultiplo').value = '1';
             $('artBatch').value = 'S';
@@ -356,6 +390,7 @@
         event.preventDefault();
         $('artCodigo').value = $('artCodigo').value.toUpperCase();
         $('artDescripcion').value = $('artDescripcion').value.toUpperCase();
+        actualizarCategoriaAsociada();
         if (!form.reportValidity()) return;
         const btn = $('btnGuardarArticulo');
         btn.disabled = true;
@@ -381,9 +416,20 @@
         $('artCodigo').readOnly = true;
     });
     $('btnNuevoArticulo').addEventListener('click', () => { void nuevoArticulo(); });
-    $('artCategoria').addEventListener('change', () => {
-        if (catalogos) ponerSubcategorias($('artCategoria').value, '');
+    $('artBuscarSubcategoria').addEventListener('input', () => {
+        if (catalogos) ponerSubcategorias($('artSubcategoria').value);
     });
+    $('artBuscarSubcategoria').addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        const resultados = [...$('artSubcategoria').options].filter(x => x.value);
+        if (resultados.length === 1) {
+            $('artSubcategoria').value = resultados[0].value;
+            actualizarCategoriaAsociada();
+        }
+        $('artSubcategoria').focus();
+    });
+    $('artSubcategoria').addEventListener('change', actualizarCategoriaAsociada);
     function reiniciarBusqueda() {
         filtroActual = $('buscarArticulos').value.trim();
         pagina = 1;

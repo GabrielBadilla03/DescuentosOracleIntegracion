@@ -222,14 +222,26 @@ public class MantenimientoArticulosController : Controller
         if (!await _context.INV_TIPOINVs.AsNoTracking().AnyAsync(x =>
                 x.TIPOINVENTARIO != null && x.TIPOINVENTARIO.Trim().ToUpper() == tipo, cancellationToken))
             return BadRequest(new { ok = false, mensaje = "El tipo de inventario no existe en INV_TIPOINV." });
+        // Resolver desde la subcategoría seleccionada. La categoría enviada
+        // solo identifica el par si una subcategoría pertenece a varios grupos.
+        // Nunca persistir valores que no provengan de la relación del catálogo.
+        var subcategoriaKey = Normalizar(subcategoria);
+        var categoriaKey = Normalizar(categoria);
+        var relaciones = await _context.INV_SUBCATEGORIAs.AsNoTracking()
+            .Where(x => x.CATEGORIA != null && x.SUBCATEGORIA != null &&
+                x.SUBCATEGORIA.Trim().ToUpper() == subcategoriaKey &&
+                x.CATEGORIA.Trim().ToUpper() == categoriaKey)
+            .Select(x => new { x.CATEGORIA, x.SUBCATEGORIA }).ToListAsync(cancellationToken);
+        var relacion = relaciones.OrderBy(x => x.CATEGORIA, StringComparer.Ordinal)
+            .ThenBy(x => x.SUBCATEGORIA, StringComparer.Ordinal).FirstOrDefault();
+        if (relacion == null)
+            return BadRequest(new { ok = false, mensaje = "La subcategoría seleccionada ya no tiene esa categoría asociada. Actualice el catálogo." });
+        categoria = relacion.CATEGORIA!.Trim();
+        subcategoria = relacion.SUBCATEGORIA!.Trim();
+        categoriaKey = Normalizar(categoria);
         if (!await _context.INV_CATEGORIAs.AsNoTracking().AnyAsync(x =>
-                x.CATEGORIA != null && x.CATEGORIA.Trim().ToUpper() == categoria.ToUpper(), cancellationToken))
-            return BadRequest(new { ok = false, mensaje = "La categoría no existe en INV_CATEGORIA." });
-        if (!await _context.INV_SUBCATEGORIAs.AsNoTracking().AnyAsync(x =>
-                x.CATEGORIA != null && x.SUBCATEGORIA != null &&
-                x.CATEGORIA.Trim().ToUpper() == categoria.ToUpper() &&
-                x.SUBCATEGORIA.Trim().ToUpper() == subcategoria.ToUpper(), cancellationToken))
-            return BadRequest(new { ok = false, mensaje = "La subcategoría no pertenece a la categoría seleccionada." });
+                x.CATEGORIA != null && x.CATEGORIA.Trim().ToUpper() == categoriaKey, cancellationToken))
+            return BadRequest(new { ok = false, mensaje = "La categoría asociada no existe en INV_CATEGORIA." });
 
         // Se obtiene la identidad de la sesión, nunca de datos enviados por el navegador.
         var codUsuario = User.FindFirst(ClaimTypes.NameIdentifier)?.Value?.Trim();
