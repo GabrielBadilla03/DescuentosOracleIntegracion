@@ -303,6 +303,8 @@ WHERE ID_OPERACION = :id";
                     return Conflict(new { ok = false, mensaje = "Solo se puede corregir el último conteo físico existente de esta toma." });
                 if (actual != cantidadAnterior)
                     return Conflict(new { ok = false, mensaje = "Otro usuario modificó la cantidad. Descargue nuevamente la toma.", cantidadRegistrada = actual });
+                if (actual == cantidad)
+                    return BadRequest(new { ok = false, mensaje = "La cantidad no cambió." });
                 if (!await ArticuloConDiferenciaAsync(operacion.Secuencia, tipoToma, codigo, cancellationToken))
                     return Conflict(new { ok = false, mensaje = "El artículo ya no presenta diferencias. Descargue nuevamente la toma." });
                 // Modificar exclusivamente la cantidad. No tocar autor, Excel, origen, batch ni existencia.
@@ -311,41 +313,41 @@ WHERE ID_OPERACION = :id";
             }
             else
             {
-            if (actual.HasValue)
-                return Conflict(new { ok = false, codigo = "CONTEO_EXISTENTE", cantidadRegistrada = actual,
-                    mensaje = $"Ya existe un conteo confirmado ({actual.Value.ToString(CultureInfo.InvariantCulture)}) para esta toma, localización, artículo y etapa. Se conserva el primero." });
+                if (actual.HasValue)
+                    return Conflict(new { ok = false, codigo = "CONTEO_EXISTENTE", cantidadRegistrada = actual,
+                        mensaje = $"Ya existe un conteo confirmado ({actual.Value.ToString(CultureInfo.InvariantCulture)}) para esta toma, localización, artículo y etapa. Se conserva el primero." });
 
-            const string origenKey = "18";
-            var origen = await ResolverOrigenAsync(origenKey, cancellationToken);
-            if (!origen.Ok)
-                return Conflict(new { ok = false, mensaje = origen.Mensaje });
+                const string origenKey = "18";
+                var origen = await ResolverOrigenAsync(origenKey, cancellationToken);
+                if (!origen.Ok)
+                    return Conflict(new { ok = false, mensaje = origen.Mensaje });
 
-            var batchKey = batch;
-            if (modo != "1" && batchKey.Length == 0) batchKey = Normalizar(detalle?.BATCH);
-            var batchRes = await ResolverOCrearBatchAsync(batchKey, articulo.Codigo,
-                articulo.Descripcion, cancellationToken);
-            if (!batchRes.Ok)
-                return Conflict(new { ok = false, mensaje = batchRes.Mensaje });
+                var batchKey = batch;
+                if (modo != "1" && batchKey.Length == 0) batchKey = Normalizar(detalle?.BATCH);
+                var batchRes = await ResolverOCrearBatchAsync(batchKey, articulo.Codigo,
+                    articulo.Descripcion, cancellationToken);
+                if (!batchRes.Ok)
+                    return Conflict(new { ok = false, mensaje = batchRes.Mensaje });
 
-            if (detalle == null)
-            {
-                detalle = new INV_DETTOMAFI {
-                    SECUENCIA = operacion.Secuencia, COD_LOTE = LotePredeterminado,
-                    LOCALIZA = localiza, COD_ARTICULO = articulo.Codigo,
-                    CAN_EXISTE = 0, COSTO = 0, LOCAL1 = "S", REPLICA1 = "S",
-                    RESERVA = "N"
-                };
-                _context.INV_DETTOMAFIs.Add(detalle);
-            }
-            // El autor proviene de la sesión autenticada, no del payload offline.
-            RegistrarPrimerUsuarioConteo(detalle, usuario, modo);
-            if (modo == "1") detalle.CONTEO1 = cantidad;
-            else if (modo == "2") detalle.CONTEO2 = cantidad;
-            else detalle.CONTEO3 = cantidad;
-            detalle.ORIGEN = origen.Origen;
-            detalle.BATCH = batchRes.Batch;
-            detalle.FECHALOTE = batchRes.Fecha;
-            await AsegurarLocalizacionAsync(validacion.Toma!, localiza, cancellationToken);
+                if (detalle == null)
+                {
+                    detalle = new INV_DETTOMAFI {
+                        SECUENCIA = operacion.Secuencia, COD_LOTE = LotePredeterminado,
+                        LOCALIZA = localiza, COD_ARTICULO = articulo.Codigo,
+                        CAN_EXISTE = 0, COSTO = 0, LOCAL1 = "S", REPLICA1 = "S",
+                        RESERVA = "N"
+                    };
+                    _context.INV_DETTOMAFIs.Add(detalle);
+                }
+                // El autor proviene de la sesión autenticada, no del payload offline.
+                RegistrarPrimerUsuarioConteo(detalle, usuario, modo);
+                if (modo == "1") detalle.CONTEO1 = cantidad;
+                else if (modo == "2") detalle.CONTEO2 = cantidad;
+                else detalle.CONTEO3 = cantidad;
+                detalle.ORIGEN = origen.Origen;
+                detalle.BATCH = batchRes.Batch;
+                detalle.FECHALOTE = batchRes.Fecha;
+                await AsegurarLocalizacionAsync(validacion.Toma!, localiza, cancellationToken);
             }
             await _context.SaveChangesAsync(cancellationToken);
 

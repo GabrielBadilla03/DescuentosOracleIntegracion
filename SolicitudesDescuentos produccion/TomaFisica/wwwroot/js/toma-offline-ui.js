@@ -385,7 +385,7 @@
         // Las diferencias se mantienen visibles mientras las correcciones estén pendientes.
         $('tituloResultadoLocal').textContent=diferencias.length+' artículos con diferencias · Editar Conteo '+modo;
         mensaje('mensajeConsultaLocal',diferencias.length?'Totales descargados de Oracle. Corrija por localización y sincronice en Enviar.':'No hay diferencias en los datos descargados.','ok');
-        const fmt=v=>v==null?'Pendiente':String(Number(v)/10000);
+        const fmt=v=>v==null?'Pendiente':String(v/10000n)+(v%10000n?'.'+String(v%10000n).padStart(4,'0').replace(/0+$/,''):'');
         for(const g of diferencias.slice(0,200)){
             const item=document.createElement('div');item.className='consulta-item';
             const titulo=document.createElement('strong');titulo.textContent=g.codigo+' · '+(articulos.get(g.codigo)?.descripcion||'');
@@ -410,7 +410,11 @@
                         if(bloquearCambioToma()||guardandoLocal)return;
                         const cantidad=entrada.value.trim().replace(',','.');
                         if(!cantidadValida(cantidad)||Number(cantidad)>=10000000000){nota.textContent='Cantidad inválida.';return;}
-                        if(Number(cantidad)===Number(r[campo])&&!op){nota.textContent='La cantidad no cambió.';return;}
+                        if(Number(cantidad)===Number(r[campo])){
+                            nota.textContent=op&&['pendiente','error'].includes(op.estado)?
+                                'La cantidad es igual a la original. Descarte la corrección pendiente desde Enviar.':'La cantidad no cambió.';
+                            return;
+                        }
                         guardar.disabled=true;guardandoLocal=true;
                         try{
                             await DB.guardarCorreccion(snapshot.clave,{modo,localiza:r.localiza,codigoArticulo:g.codigo,cantidad});
@@ -864,7 +868,11 @@
     async function respaldo(paraSincronizar = false) {
         if (!snapshot) {estado('Primero seleccione una toma preparada.','error');return;}
         const preparada = snapshot;
-        const conteos = await DB.listarConteos(preparada.clave);
+        const todosConteos = await DB.listarConteos(preparada.clave);
+        if(todosConteos.some(x=>x.tipoOperacion==='CORRECCION'&&x.estado!=='sincronizado')){
+            estado('Sincronice las correcciones desde Enviar antes de exportar archivos.','error');return;
+        }
+        const conteos=todosConteos.filter(x=>x.tipoOperacion!=='CORRECCION');
         const codigosPendientes=await DB.listarCodigosPendientes(preparada.clave);
         if(paraSincronizar && (await DB.listarCodigosIdentidad(preparada)).some(x=>x.estado!=='sincronizado')){
             estado('Hay códigos de barras pendientes: envíelos por Sincronizar con IIS. Puede exportar un respaldo de seguridad.','error');return;
@@ -926,6 +934,9 @@
     $('tabCapturar').addEventListener('click',()=>mostrarVentana('capturar'));
     $('tabConsultar').addEventListener('click',()=>mostrarVentana('consultar'));
     $('btnBuscarLocal').addEventListener('click',()=>{void consultarLocal();});
+    $('btnDiferenciasLocal').addEventListener('click',()=>{
+        $('consultaEstado').value='diferencias';void consultarLocal();
+    });
     $('btnLimpiarLocal').addEventListener('click',()=>{
         $('consultaLocaliza').value='';
         $('consultaCodigo').value='';

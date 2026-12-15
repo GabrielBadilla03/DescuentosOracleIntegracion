@@ -72,7 +72,14 @@
             tx.abort(); await done.catch(()=>{});
             throw new Error('Sincronice las correcciones pendientes antes de descargar nuevamente esta toma.');
         }
-        for(const r of anteriores) if(r.estado==='sincronizado'||(r.tipoOperacion==='CORRECCION'&&r.estado==='conflicto')) store.delete(r.idOperacion);
+        // Retirar una corrección rechazada al refrescar su referencia. Conservar
+        // los conteos normales confirmados hasta que el servidor los incluya.
+        const referencias=new Map(dato.detalles.map(x=>[filaKey(dato.clave,x.localiza,x.articulo),x]));
+        for(const r of anteriores) {
+            const ref=referencias.get(filaKey(dato.clave,r.localiza,r.codigoArticulo));
+            if((r.estado==='sincronizado' && ref?.['conteo'+r.modo]!=null) ||
+                (r.tipoOperacion==='CORRECCION'&&r.estado==='conflicto')) store.delete(r.idOperacion);
+        }
         tx.objectStore('preparaciones').put(dato);
         await done; // Confirmación duradera ANTES de permitir trabajar sin conexión.
         return dato.clave;
@@ -210,6 +217,11 @@
                     if(ref) {
                         ref['conteo'+r.modo]=r.cantidad;
                         ps.put(prep);
+                        const normal=await request(store.index('por_fila').get(filaKey(r.clave,r.localiza,r.codigoArticulo)));
+                        if(normal?.estado==='sincronizado'&&String(normal.modo)===String(r.modo)) {
+                            normal.cantidad=r.cantidad;
+                            store.put(normal);
+                        }
                     }
                 }
             }
