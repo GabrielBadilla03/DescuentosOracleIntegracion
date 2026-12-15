@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TomaFisica.Data;
 using TomaFisica.Models;
+using TomaFisica.Security;
 
 namespace TomaFisica.Controllers;
 
@@ -177,39 +178,13 @@ public class AccountController : Controller
                     .Trim()
                     .ToUpperInvariant();
 
-            /*
-             * Se utiliza el mismo valor normalizado
-             * para buscar sus grupos.
-             */
-            var codigoUsuarioKey =
-                codigoUsuario;
-
-            /*
-             * Carga grupos para dejarlos disponibles
-             * para futuros permisos por opción.
-             */
-            var grupos =
-                await (
-                    from gu in _seguridadContext
-                        .SEG_GRPUSUARIOs
-                        .AsNoTracking()
-
-                    join g in _seguridadContext
-                        .SEG_GRUPOs
-                        .AsNoTracking()
-
-                        on gu.COD_GRUPO
-                        equals g.COD_GRUPO
-
-                    where gu.COD_USUARIO
-                        .Trim()
-                        .ToUpper() ==
-                        codigoUsuarioKey
-
-                    select g.COD_GRUPO
-                )
-                .Distinct()
-                .ToListAsync();
+            var grupos = await PermisosTomaFisica.GruposVigentesAsync(_seguridadContext,
+                codigoUsuario, codCiaKey, codSucursalKey, HttpContext.RequestAborted);
+            if (grupos.Count == 0)
+            {
+                ModelState.AddModelError("", "El usuario no tiene un grupo AM o EMP asignado. Consulte al administrador.");
+                return View(model);
+            }
 
             var claims =
                 new List<Claim>
@@ -256,7 +231,7 @@ public class AccountController : Controller
             {
                 claims.Add(
                     new Claim(
-                        "TomaFisicaGrupo",
+                        PermisosTomaFisica.ClaimGrupo,
                         grupo));
             }
 

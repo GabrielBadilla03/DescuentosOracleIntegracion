@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Oracle.ManagedDataAccess.Client;
 using TomaFisica.ModelsTomaFis;
@@ -7,6 +8,7 @@ namespace TomaFisica.Controllers;
 
 public partial class ConteoTomaFisicaController
 {
+    [Authorize(Policy = "SoloAdministrador")]
     [HttpPost]
     [ValidateAntiForgeryToken]
     public Task<IActionResult> RegistrarCodigoBarras(int secuencia,string? modo,string? codigoArticulo,

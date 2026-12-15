@@ -9,7 +9,7 @@ using TomaFisica.ModelsTomaFis;
 
 namespace TomaFisica.Controllers;
 
-[Authorize]
+[Authorize(Policy = "SoloAdministrador")]
 public class MantenimientoArticulosController : Controller
 {
     private const int TamanoPagina = 30;

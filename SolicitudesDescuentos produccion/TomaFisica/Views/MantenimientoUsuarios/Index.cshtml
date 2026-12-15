@@ -1,0 +1,96 @@
+@model MantenimientoUsuariosViewModel
+@{
+    ViewData["Title"] = "Mantenimiento de Usuarios";
+}
+<div class="mx-auto" style="max-width:1000px">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h4 class="mb-0">Mantenimiento de Usuarios</h4>
+        <a asp-controller="TomaFisica" asp-action="Menu" class="btn btn-outline-secondary">Volver</a>
+    </div>
+    @if (TempData["ErrorUsuario"] is string error)
+    {
+        <div class="alert alert-danger" role="alert">@error</div>
+    }
+    @if (TempData["ExitoUsuario"] is string exito)
+    {
+        <div class="alert alert-success" role="status">@exito</div>
+    }
+    <div class="card shadow-sm mb-3">
+        <div class="card-header fw-bold">@(Model.Editando ? "Editar usuario" : "Crear usuario")</div>
+        <div class="card-body">
+            <form asp-action="Guardar" method="post" autocomplete="off">
+                <input type="hidden" name="editando" value="@(Model.Editando ? "true" : "false")" />
+                <div class="row g-3">
+                    <div class="col-md-6 col-lg-3">
+                        <label for="codigo" class="form-label">Código de usuario</label>
+                        @if (Model.Editando)
+                        {
+                            <input id="codigo" name="codigo" class="form-control" value="@Model.Codigo" readonly maxlength="30" />
+                        }
+                        else
+                        {
+                            <input id="codigo" name="codigo" class="form-control text-uppercase" value="@Model.Codigo" required maxlength="30" />
+                        }
+                    </div>
+                    <div class="col-md-6 col-lg-3">
+                        <label for="descripcion" class="form-label">Descripción</label>
+                        <input id="descripcion" name="descripcion" class="form-control" value="@Model.Descripcion" maxlength="30" required />
+                    </div>
+                    <div class="col-md-6 col-lg-3">
+                        <label for="password" class="form-label">Contraseña</label>
+                        @if (Model.Editando)
+                        {
+                            <input type="password" id="password" name="password" class="form-control" maxlength="30" autocomplete="new-password" placeholder="Sin cambio" />
+                        }
+                        else
+                        {
+                            <input type="password" id="password" name="password" class="form-control" maxlength="30" autocomplete="new-password" required />
+                        }
+                    </div>
+                    <div class="col-md-6 col-lg-3">
+                        <label for="grupo" class="form-label">Grupo</label>
+                        <select id="grupo" name="grupo" class="form-select" required>
+                            <option value="EMP" selected="@(Model.Grupo == "EMP")">EMP - Empleado</option>
+                            <option value="AM" selected="@(Model.Grupo == "AM")">AM - Administrador</option>
+                        </select>
+                    </div>
+                </div>
+                <p class="small text-muted mt-3 mb-2">Administrador: acceso completo. Empleado: conteos y descargas. @(Model.Editando ? "Deje la contraseña vacía para conservarla." : "")</p>
+                <button type="submit" class="btn btn-danger">@(Model.Editando ? "Guardar cambios" : "Crear usuario")</button>
+                @if (Model.Editando)
+                {
+                    <a asp-action="Index" class="btn btn-outline-secondary">Cancelar</a>
+                }
+            </form>
+        </div>
+    </div>
+    <div class="card shadow-sm">
+        <div class="card-header fw-bold">Usuarios registrados (@Model.Usuarios.Count)</div>
+        <div class="card-body">
+            <form asp-action="Index" method="get" class="d-flex gap-2 mb-3">
+                <input name="buscar" value="@Model.Buscar" class="form-control" placeholder="Buscar código o descripción" maxlength="30" />
+                <button class="btn btn-outline-danger" type="submit">Buscar</button>
+                <a asp-action="Index" class="btn btn-outline-secondary">Limpiar</a>
+            </form>
+            <div class="table-responsive">
+                <table class="table table-sm table-hover align-middle mb-0">
+                    <thead><tr><th>Código</th><th>Descripción</th><th>Grupo</th><th></th></tr></thead>
+                    <tbody>
+                    @foreach (var u in Model.Usuarios)
+                    {
+                        <tr>
+                            <td class="fw-semibold">@u.Codigo</td><td>@u.Descripcion</td>
+                            <td>@(u.Grupo == "AM" ? "Administrador" : u.Grupo == "EMP" ? "Empleado" : string.IsNullOrEmpty(u.Grupo) ? "Sin grupo" : u.Grupo)</td>
+                            <td class="text-end"><a asp-action="Index" asp-route-editar="@u.Codigo" class="btn btn-sm btn-outline-danger">Editar</a></td>
+                        </tr>
+                    }
+                    @if (Model.Usuarios.Count == 0)
+                    {
+                        <tr><td colspan="4" class="text-center text-muted py-3">No hay usuarios.</td></tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>

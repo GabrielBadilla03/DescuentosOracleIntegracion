@@ -109,12 +109,14 @@ namespace TomaFisica.Controllers
             }
         }
 
+        [Authorize(Policy = "SoloAdministrador")]
         [HttpGet]
         public IActionResult Index()
         {
             return View();
         }
 
+        [Authorize(Policy = "SoloAdministrador")]
         [HttpGet]
         public async Task<IActionResult> ValidarArticulo(
             string? codigo)
@@ -181,6 +183,7 @@ namespace TomaFisica.Controllers
             });
         }
 
+        [Authorize(Policy = "SoloAdministrador")]
         [HttpGet]
         public async Task<IActionResult> Consultar(
             string? codigoArticulo,
@@ -347,6 +350,7 @@ namespace TomaFisica.Controllers
             });
         }
 
+        [Authorize(Policy = "SoloAdministrador")]
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult>
@@ -441,6 +445,7 @@ namespace TomaFisica.Controllers
             });
         }
 
+        [Authorize(Policy = "SoloAdministrador")]
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult>

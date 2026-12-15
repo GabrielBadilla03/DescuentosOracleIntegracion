@@ -147,6 +147,8 @@
                 </div>
                 <button id="btnGuardar" type="button" class="btn btn-danger btn-guardar">Guardar conteo</button>
                 <div id="mensajeCaptura" class="mensaje" role="status"></div>
+                @if (User.HasClaim("TomaFisicaGrupo", "AM"))
+                {
                 <details id="panelCodigoNuevo" class="border rounded p-2 mt-3">
                     <summary class="fw-bold">Registrar código de barras nuevo</summary>
                     <label for="nuevoCodigoArticulo" class="campo-label mt-2">Código del artículo</label>
@@ -156,6 +158,7 @@
                     <button id="btnRegistrarCodigo" type="button" class="btn btn-danger btn-sm mt-2">Registrar código de barras</button>
                     <div id="mensajeCodigo" class="mensaje" role="status"></div>
                 </details>
+                }
                 <div id="ultimosContenedor" class="d-none-forzada mt-2">
                     <div class="small fw-bold text-muted">Capturas de esta sesión</div>
                     <div id="ultimosLista" class="ultimos-lista"></div>
@@ -428,7 +431,7 @@
                 {headers:{Accept:'application/json'}});
             const data = await leerJson(respuesta);
             if (secuencia !== tomaActual || modo !== modoActual || localiza.value.trim().toUpperCase() !== loc) return false;
-            if (respuesta.status===404 && cod.length<=25) {
+            if (respuesta.status===404 && cod.length<=25 && $('panelCodigoNuevo')) {
                 $('nuevoCodigoBarras').value=cod.toUpperCase();
                 $('panelCodigoNuevo').open=true;
             }
@@ -844,8 +847,8 @@
             campo.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));
         });
     }
-    for(const id of ['consultaCodigo','nuevoCodigoArticulo','nuevoCodigoBarras']) $(id).addEventListener('input',e=>{e.target.value=e.target.value.toUpperCase();});
-    $('btnRegistrarCodigo').addEventListener('click',async()=>{
+    for(const id of ['consultaCodigo','nuevoCodigoArticulo','nuevoCodigoBarras']) $(id)?.addEventListener('input',e=>{e.target.value=e.target.value.toUpperCase();});
+    $('btnRegistrarCodigo')?.addEventListener('click',async()=>{
         if(!secuencia||guardando||escaneandoCamara||selectToma.disabled)return;
         const articulo=$('nuevoCodigoArticulo').value.trim().toUpperCase(),barras=$('nuevoCodigoBarras').value.trim().toUpperCase();
         const aviso=$('mensajeCodigo'),boton=$('btnRegistrarCodigo');
@@ -860,7 +863,8 @@
         }catch(e){mensaje(aviso,e.message,'error');}finally{boton.disabled=false;}
     });
     for(const id of ['nuevoCodigoArticulo','nuevoCodigoBarras']){
-        const entrada=$(id),boton=document.createElement('button');
+        const entrada=$(id); if(!entrada) continue;
+        const boton=document.createElement('button');
         boton.type='button';boton.className='btn btn-outline-danger toma-camara-boton mt-1';boton.textContent='Escanear';
         entrada.after(boton);
         boton.addEventListener('click',async()=>{

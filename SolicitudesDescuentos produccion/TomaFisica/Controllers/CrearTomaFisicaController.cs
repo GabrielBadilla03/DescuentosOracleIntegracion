@@ -7,7 +7,7 @@ using TomaFisica.ModelsTomaFis;
 
 namespace TomaFisica.Controllers;
 
-[Authorize]
+[Authorize(Policy = "SoloAdministrador")]
 public partial class CrearTomaFisicaController : Controller
 {
     private const string CodCiaFijo = "001";

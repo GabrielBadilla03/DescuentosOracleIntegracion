@@ -1,5 +1,6 @@
 ﻿@{
     ViewData["Title"] = "Toma Física";
+    var esAdmin = User.HasClaim("TomaFisicaGrupo", "AM");
 
     var displayName =
         User.FindFirst("DisplayName")?.Value ??
@@ -85,6 +86,8 @@
 
             <div class="d-grid gap-2">
 
+                @if (esAdmin)
+                {
                 <a asp-controller="TomaFisica"
                    asp-action="Index"
                    class="btn btn-danger toma-menu-opcion">
@@ -102,6 +105,13 @@
                    class="btn btn-danger toma-menu-opcion">
                     Crear Toma Física
                 </a>
+
+                <a asp-controller="MantenimientoUsuarios"
+                   asp-action="Index"
+                   class="btn btn-danger toma-menu-opcion">
+                    Mantenimiento de Usuarios
+                </a>
+                }
 
                 <a asp-controller="ConteoTomaFisica"
                    asp-action="Index"
