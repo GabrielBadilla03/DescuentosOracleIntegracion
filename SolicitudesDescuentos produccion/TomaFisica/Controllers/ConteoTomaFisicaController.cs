@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -188,6 +189,9 @@ public partial class ConteoTomaFisicaController : Controller
     public async Task<IActionResult> GuardarConteo(int secuencia, string? modo, string? localiza,
         string? codigo, string? cantidad, string? origen, string? batch, CancellationToken cancellationToken)
     {
+        var usuario = User.FindFirst(ClaimTypes.NameIdentifier)?.Value?.Trim();
+        if (string.IsNullOrWhiteSpace(usuario) || usuario.Length > 30)
+            return Unauthorized(new { ok = false, mensaje = "Debe iniciar sesión con un usuario válido." });
 
         try
         {
@@ -277,6 +281,8 @@ public partial class ConteoTomaFisicaController : Controller
                 };
                 _context.INV_DETTOMAFIs.Add(detalle);
             }
+
+            RegistrarPrimerUsuarioConteo(detalle, usuario, modoKey);
 
             // Cada conteo se guarda en su propio campo; el conteo 2 nunca
             // sobrescribe el conteo 1, ni la verificacion modifica los anteriores.
@@ -797,6 +803,17 @@ WHERE SECUENCIA = :secuencia AND COD_LOTE = :lote
             return CodigoInterpretadoResult.Exito(articulo, cantidad);
         }
         return CodigoInterpretadoResult.Exito(entrada, null);
+    }
+
+    // Se llama antes de asignar la cantidad, dentro de la transacción bloqueada.
+    // Nunca atribuir un conteo histórico sin autor conocido a un usuario posterior.
+    // Una fila creada por Excel puede recibir su primer autor al contarla físicamente.
+    private static void RegistrarPrimerUsuarioConteo(INV_DETTOMAFI detalle, string usuario, string modo)
+    {
+        if (modo is not ("1" or "2")) return;
+        if (string.IsNullOrWhiteSpace(detalle.COD_USUARIO) &&
+            !detalle.CONTEO1.HasValue && !detalle.CONTEO2.HasValue)
+            detalle.COD_USUARIO = usuario;
     }
 
     private string ObtenerCodCia() => "001";

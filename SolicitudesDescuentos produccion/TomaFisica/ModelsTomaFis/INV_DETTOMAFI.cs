@@ -20,6 +20,7 @@ namespace TomaFisica.ModelsTomaFis
         public string? BATCH { get; set; }
         public DateTime? FECHALOTE { get; set; }
         public string? RESERVA { get; set; }
+        public string? COD_USUARIO { get; set; }
 
         public virtual INV_TOMAFI SECUENCIANavigation { get; set; } = null!;
     }

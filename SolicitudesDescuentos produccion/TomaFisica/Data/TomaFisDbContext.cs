@@ -264,6 +264,12 @@ namespace TomaFisica.Data
 
                 entity.ToTable("INV_DETTOMAFIS");
 
+                entity.Property(e => e.COD_USUARIO)
+                    .HasColumnType("VARCHAR2(30 BYTE)")
+                    .HasMaxLength(30)
+                    .IsUnicode(false)
+                    .IsRequired(false);
+
                 entity.HasIndex(e => e.SECUENCIA, "INVTOMAFIS_DET_FK");
 
                 entity.HasIndex(e => new { e.SECUENCIA, e.COD_LOTE, e.LOCALIZA, e.COD_ARTICULO }, "INV_DETTOMAFIS_LOC");

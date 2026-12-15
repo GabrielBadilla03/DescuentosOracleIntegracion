@@ -167,7 +167,7 @@ GROUP BY TRIM(R.BATCH), TRIM(R.ARTICULO)";
         CancellationToken cancellationToken)
     {
         var usuario = User.FindFirst(ClaimTypes.NameIdentifier)?.Value?.Trim();
-        if (string.IsNullOrWhiteSpace(usuario))
+        if (string.IsNullOrWhiteSpace(usuario) || usuario.Length > 30)
             return Unauthorized(new { ok = false, mensaje = "Inicie sesión de nuevo para sincronizar." });
         if (operacion != null && Normalizar(operacion.TipoOperacion) == "CODBAR")
             return await RegistrarCodigoBarrasAsync(operacion.Secuencia, operacion.Modo, operacion.CodigoArticulo, operacion.CodigoBarras, cancellationToken);
@@ -303,6 +303,8 @@ WHERE ID_OPERACION = :id";
                 };
                 _context.INV_DETTOMAFIs.Add(detalle);
             }
+            // El autor proviene de la sesión autenticada, no del payload offline.
+            RegistrarPrimerUsuarioConteo(detalle, usuario, modo);
             if (modo == "1") detalle.CONTEO1 = cantidad;
             else if (modo == "2") detalle.CONTEO2 = cantidad;
             else detalle.CONTEO3 = cantidad;

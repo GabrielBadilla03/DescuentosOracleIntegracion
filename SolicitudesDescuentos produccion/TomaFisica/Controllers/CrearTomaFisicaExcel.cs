@@ -277,7 +277,8 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
                 return Conflict(new { ok = false, mensaje = "Ya hay una verificación. Confirme el reemplazo completo." });
 
             // Se reemplaza la etapa completa, nunca Conteo 1/2, costo, existencia,
-            // origen ni batch. El importe global se escribe una sola vez por artículo.
+            // origen, batch ni COD_USUARIO del primer conteo físico.
+            // El importe global se escribe una sola vez por artículo.
             foreach (var d in detalles) d.CONTEO3 = null;
             var porArticulo = detalles.GroupBy(x => Normalizar(x.COD_ARTICULO))
                 .ToDictionary(g => g.Key, g => g.ToList());
@@ -294,7 +295,7 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
                     detalle = new INV_DETTOMAFI {
                         SECUENCIA=secuencia, COD_LOTE=LotePredeterminado,
                         COD_ARTICULO=articulo.Codigo, LOCALIZA=LocalizacionSinRegistroExcel,
-                        CAN_EXISTE=0, COSTO=0, LOCAL1="S", REPLICA1="S"
+                        CAN_EXISTE=0, COSTO=0, LOCAL1="S", REPLICA1="S", COD_USUARIO=null
                     };
                     _context.INV_DETTOMAFIs.Add(detalle);
                     nuevosSinRegistro++;
