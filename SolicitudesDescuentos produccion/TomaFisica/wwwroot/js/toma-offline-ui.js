@@ -508,7 +508,6 @@
     function validarFormatoLocalizacion(localiza) {
         if (!localiza) throw new Error('Debe escanear o digitar una localización.');
         if (localiza.length > 15) throw new Error('La localización no puede superar 15 caracteres.');
-        if (localiza === '001') throw new Error('La localización 001 está reservada.');
     }
     function validarLocalizacion() {
         if (!snapshot) throw new Error('Primero seleccione una toma preparada.');

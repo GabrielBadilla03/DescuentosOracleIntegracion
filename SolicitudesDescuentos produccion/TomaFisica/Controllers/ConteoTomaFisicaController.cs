@@ -91,7 +91,7 @@ public partial class ConteoTomaFisicaController : Controller
         var bodega = validacion.Bodega!;
         var modoKey = validacion.Modo!;
         var detalles = _context.INV_DETTOMAFIs.AsNoTracking().Where(x =>
-            x.SECUENCIA == secuencia && x.LOCALIZA != null && x.LOCALIZA.Trim() != LotePredeterminado);
+            x.SECUENCIA == secuencia && x.LOCALIZA != null);
         detalles = modoKey switch
         {
             "1" => detalles.Where(x => x.CONTEO1.HasValue && x.CONTEO1.Value >= 0),
@@ -327,9 +327,7 @@ public partial class ConteoTomaFisicaController : Controller
         var toma = validacion.Toma!;
         var localizaKey = Normalizar(localiza);
         var codigoEntrada = (codigo ?? "").Trim();
-        if (localizaKey == LotePredeterminado)
-            return BadRequest(new { ok = false, mensaje = "La localización 001 no se procesa en esta pantalla." });
-        if (localizaKey.Length > 0)
+         if (localizaKey.Length > 0)
         {
             var valido = await ValidarLocalizacionAsync(toma, localizaKey, cancellationToken);
             if (!valido.Ok)
@@ -346,7 +344,9 @@ public partial class ConteoTomaFisicaController : Controller
 
         var query = _context.INV_DETTOMAFIs.AsNoTracking().Where(x =>
             x.SECUENCIA == secuencia && x.COD_LOTE == LotePredeterminado &&
-            x.LOCALIZA != null && x.LOCALIZA.Trim() != LotePredeterminado);
+            x.LOCALIZA != null &&
+            (x.CONTEO1.HasValue || x.CONTEO2.HasValue ||
+                (x.LOCALIZA.Trim() != "001" && x.LOCALIZA.Trim() != "999")));
         if (localizaKey.Length > 0)
             query = query.Where(x => x.LOCALIZA != null && x.LOCALIZA.Trim().ToUpper() == localizaKey);
         if (articuloKey != null)
@@ -593,8 +593,6 @@ public partial class ConteoTomaFisicaController : Controller
             return Task.FromResult(ValidacionSimpleResult.Fallo("Debe indicar la localización."));
         if (localizaKey.Length > 15)
             return Task.FromResult(ValidacionSimpleResult.Fallo("La localización no puede superar 15 caracteres."));
-        if (localizaKey == LotePredeterminado)
-            return Task.FromResult(ValidacionSimpleResult.Fallo("La localización 001 no se procesa en esta pantalla."));
         return Task.FromResult(ValidacionSimpleResult.Exito());
     }
 

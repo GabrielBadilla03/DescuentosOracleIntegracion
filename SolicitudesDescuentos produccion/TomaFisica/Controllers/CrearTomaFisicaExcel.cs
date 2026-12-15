@@ -13,9 +13,26 @@ namespace TomaFisica.Controllers;
 
 public partial class CrearTomaFisicaController
 {
-    // El Excel tiene un total por artículo, no por ubicación. 001 está reservada
-    // y ya se excluye de todos los conteos físicos web/offline.
+    // COD_LOTE=001 no implica que LOCALIZA=001 sea una ubicación especial.
+    // 999 se asigna únicamente si el artículo importado no tiene detalle previo.
+    private const string LocalizacionSinRegistroExcel = "999";
     private static bool RequiereVerificacionExcel(string tipo) => tipo is "3" or "4";
+
+    // Las antiguas importaciones crearon filas auxiliares 001 sin conteos físicos.
+    // No exigir conteos para esas filas ni para las nuevas 999 de solo Excel.
+    // Una cantidad presente (incluido cero) siempre identifica un registro físico.
+    private static bool EsFilaFisica(string? localiza, decimal? conteo1, decimal? conteo2) =>
+        conteo1.HasValue || conteo2.HasValue ||
+        (Normalizar(localiza) != "001" && Normalizar(localiza) != LocalizacionSinRegistroExcel);
+
+    // El Excel no distribuye cantidades por ubicación. Guardar el total una vez
+    // en un detalle existente, prefiriendo un registro físico y un orden estable.
+    private static INV_DETTOMAFI ElegirDetalleExistente(IEnumerable<INV_DETTOMAFI> filas) =>
+        filas.OrderByDescending(x => EsFilaFisica(x.LOCALIZA, x.CONTEO1, x.CONTEO2))
+            .ThenByDescending(x => x.CONTEO3.HasValue)
+            .ThenBy(x => Normalizar(x.LOCALIZA), StringComparer.Ordinal)
+            .ThenBy(x => x.LOCALIZA, StringComparer.Ordinal)
+            .First();
 
     private async Task<bool> BloquearEncabezadoExcelAsync(int secuencia, CancellationToken ct)
     {
@@ -262,33 +279,33 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
             // Se reemplaza la etapa completa, nunca Conteo 1/2, costo, existencia,
             // origen ni batch. El importe global se escribe una sola vez por artículo.
             foreach (var d in detalles) d.CONTEO3 = null;
-            var reservados = detalles.Where(x => Normalizar(x.LOCALIZA) == LotePredeterminado)
-                .GroupBy(x => Normalizar(x.COD_ARTICULO)).ToDictionary(g => g.Key,g => g.ToList());
+            var porArticulo = detalles.GroupBy(x => Normalizar(x.COD_ARTICULO))
+                .ToDictionary(g => g.Key, g => g.ToList());
+            var nuevosSinRegistro = 0;
             foreach (var (articulo,cantidad) in resueltos)
             {
                 INV_DETTOMAFI detalle;
-                if (reservados.TryGetValue(articulo.Codigo,out var existentes))
+                if (porArticulo.TryGetValue(articulo.Codigo,out var existentes))
                 {
-                    if (existentes.Count != 1)
-                        throw new InvalidDataException($"Existen varias filas reservadas para {articulo.Codigo}.");
-                    detalle = existentes[0];
+                    detalle = ElegirDetalleExistente(existentes);
                 }
                 else
                 {
                     detalle = new INV_DETTOMAFI {
                         SECUENCIA=secuencia, COD_LOTE=LotePredeterminado,
-                        COD_ARTICULO=articulo.Codigo, LOCALIZA=LotePredeterminado,
+                        COD_ARTICULO=articulo.Codigo, LOCALIZA=LocalizacionSinRegistroExcel,
                         CAN_EXISTE=0, COSTO=0, LOCAL1="S", REPLICA1="S"
                     };
                     _context.INV_DETTOMAFIs.Add(detalle);
+                    nuevosSinRegistro++;
                 }
                 detalle.CONTEO3 = cantidad;
             }
             await _context.SaveChangesAsync(cancellationToken);
             var resumen = await ObtenerResumenConteosAsync(toma,cancellationToken);
             await tx.CommitAsync(cancellationToken);
-            return Json(new { ok = true, mensaje = $"Verificación guardada: {resueltos.Count} artículos ({encontradosPorBarras} identificados por código de barras).",
-                encontradosPorBarras, toma = CrearRespuestaConsulta(toma,validacion.Bodega!,resumen) });
+            return Json(new { ok = true, mensaje = $"Verificación guardada: {resueltos.Count} artículos ({encontradosPorBarras} identificados por código de barras; {nuevosSinRegistro} nuevos en localización 999).",
+                encontradosPorBarras, nuevosSinRegistro, toma = CrearRespuestaConsulta(toma,validacion.Bodega!,resumen) });
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception e)
@@ -313,18 +330,17 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
         var detalles = await _context.INV_DETTOMAFIs.AsNoTracking()
             .Where(x => x.SECUENCIA == toma.SECUENCIA && x.COD_LOTE == LotePredeterminado)
             .Select(x => new { x.COD_ARTICULO,x.LOCALIZA,x.CONTEO1,x.CONTEO2,x.CONTEO3,x.CAN_EXISTE }).ToListAsync(ct);
-        // El total final también existe en filas reservadas sin CONTEO3
-        // (tipos 1/2 o artículos ausentes del Excel).
+        // Incluir también cantidades definitivas de filas auxiliares antiguas.
         var totalesFinales = detalles.GroupBy(x => Normalizar(x.COD_ARTICULO))
             .ToDictionary(g => g.Key, g => g.Sum(x => x.CAN_EXISTE));
-        var activos = detalles.Where(x => Normalizar(x.LOCALIZA) != LotePredeterminado ||
+        var activos = detalles.Where(x => EsFilaFisica(x.LOCALIZA, x.CONTEO1, x.CONTEO2) ||
             (usa3 && x.CONTEO3.HasValue)).ToList();
-        var cargada = usa3 && activos.Any(x => Normalizar(x.LOCALIZA) == LotePredeterminado && x.CONTEO3 >= 0);
+        var cargada = usa3 && activos.Any(x => x.CONTEO3 >= 0);
         var catalogo = (await CatalogoExcelAsync(ct)).GroupBy(x => x.Codigo).ToDictionary(g => g.Key,g => g.First());
         return activos.GroupBy(x => Normalizar(x.COD_ARTICULO)).OrderBy(g => g.Key).Select(g =>
         {
-            var fisicos = g.Where(x => Normalizar(x.LOCALIZA) != LotePredeterminado).ToList();
-            var verificacion = g.Where(x => Normalizar(x.LOCALIZA) == LotePredeterminado && x.CONTEO3.HasValue).ToList();
+            var fisicos = g.Where(x => EsFilaFisica(x.LOCALIZA, x.CONTEO1, x.CONTEO2)).ToList();
+            var verificacion = g.Where(x => x.CONTEO3.HasValue).ToList();
             var c1 = TotalCompleto(fisicos.Select(x => x.CONTEO1));
             var c2 = usa2 ? TotalCompleto(fisicos.Select(x => x.CONTEO2)) : null;
             var c3 = usa3 ? TotalCompleto(verificacion.Select(x => x.CONTEO3)) : null;
@@ -404,26 +420,16 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
         var detalles = await _context.INV_DETTOMAFIs
             .Where(x => x.SECUENCIA == toma.SECUENCIA && x.COD_LOTE == LotePredeterminado)
             .ToListAsync(ct);
-        var reservados = detalles.Where(x => Normalizar(x.LOCALIZA) == LotePredeterminado)
-            .GroupBy(x => Normalizar(x.COD_ARTICULO)).ToDictionary(g => g.Key, g => g.ToList());
-        if (definitivos.Keys.Any(k => reservados.TryGetValue(k, out var existentes) && existentes.Count != 1))
-            return "Hay artículos con filas reservadas duplicadas. No se aplicó la toma.";
+        var porArticulo = detalles.GroupBy(x => Normalizar(x.COD_ARTICULO))
+            .ToDictionary(g => g.Key, g => g.ToList());
+        if (definitivos.Keys.Any(k => !porArticulo.ContainsKey(k)))
+            return "Falta un detalle del artículo. Actualice las diferencias antes de aplicar.";
 
-        // CAN_EXISTE representa el total definitivo por artículo, no una
-        // cantidad repetida en cada ubicación. Limpiar los otros valores de
-        // este lote, incluidas filas reservadas antiguas sin verificación.
+        // CAN_EXISTE conserva el total por artículo en una fila existente,
+        // sin crear ubicaciones nuevas al aplicar ni alterar los conteos.
         foreach (var detalle in detalles) detalle.CAN_EXISTE = 0;
         foreach (var item in definitivos)
-        {
-            if (reservados.TryGetValue(item.Key, out var existentes))
-                existentes[0].CAN_EXISTE = item.Value;
-            else
-                _context.INV_DETTOMAFIs.Add(new INV_DETTOMAFI {
-                    SECUENCIA = toma.SECUENCIA, COD_LOTE = LotePredeterminado,
-                    COD_ARTICULO = item.Key, LOCALIZA = LotePredeterminado,
-                    CAN_EXISTE = item.Value, COSTO = 0, LOCAL1 = "S", REPLICA1 = "S"
-                });
-        }
+            ElegirDetalleExistente(porArticulo[item.Key]).CAN_EXISTE = item.Value;
         return null;
     }
 

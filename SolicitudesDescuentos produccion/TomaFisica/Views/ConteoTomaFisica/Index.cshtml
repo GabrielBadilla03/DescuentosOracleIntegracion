@@ -392,7 +392,6 @@
         if (!secuencia) error = 'Seleccione primero una toma física.';
         else if (!loc) error = 'Debe indicar la localización.';
         else if (loc.length > 15) error = 'La localización no puede superar 15 caracteres.';
-        else if (loc === '001') error = 'La localización 001 está reservada.';
         if (error) {
             localizacionConfirmada = '';
             localiza.classList.add('campo-invalido');

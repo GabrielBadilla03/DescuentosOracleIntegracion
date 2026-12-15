@@ -69,7 +69,7 @@ public partial class ConteoTomaFisicaController
                 x.COD_CIA.Trim() == cia && x.COD_BODEGA.Trim() == bodega)
             .Select(x => x.LOCALIZA).ToListAsync(cancellationToken);
         var localizaciones = localizacionesDb
-            .Select(Normalizar).Where(x => x.Length > 0 && x != LotePredeterminado)
+            .Select(Normalizar).Where(x => x.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
         var origenesDb = await _context.INV_ORIGENs.AsNoTracking()
@@ -81,7 +81,9 @@ public partial class ConteoTomaFisicaController
 
         var detalleDb = await _context.INV_DETTOMAFIs.AsNoTracking()
             .Where(x => x.SECUENCIA == secuencia && x.COD_LOTE == LotePredeterminado &&
-                x.LOCALIZA != null && x.LOCALIZA.Trim() != LotePredeterminado)
+                x.LOCALIZA != null &&
+                (x.CONTEO1.HasValue || x.CONTEO2.HasValue ||
+                    (x.LOCALIZA.Trim() != "001" && x.LOCALIZA.Trim() != "999")))
             .Select(x => new { x.LOCALIZA, x.COD_ARTICULO, x.CONTEO1, x.CONTEO2, x.CONTEO3,
                 x.ORIGEN, x.BATCH, x.FECHALOTE }).ToListAsync(cancellationToken);
         var detalles = detalleDb.Select(x => new {
@@ -180,7 +182,7 @@ GROUP BY TRIM(R.BATCH), TRIM(R.ARTICULO)";
         var codigo = Normalizar(operacion.CodigoArticulo);
         var batch = Normalizar(operacion.Batch);
         var origenTexto = (operacion.Origen ?? "").Trim();
-        if (localiza.Length == 0 || localiza.Length > 15 || localiza == LotePredeterminado ||
+        if (localiza.Length == 0 || localiza.Length > 15 ||
             codigo.Length == 0 || codigo.Length > 25 || batch.Length > 30)
             return BadRequest(new { ok = false, mensaje = "Localización, artículo o batch inválidos." });
         if (!TryParseCantidad(operacion.Cantidad, out var cantidad) || cantidad < 0 ||

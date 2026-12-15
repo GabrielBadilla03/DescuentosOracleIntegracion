@@ -459,7 +459,7 @@
 
                 <div id="panelVerificacionExcel" class="border rounded p-3 mt-3 d-none-forzada">
                     <div class="fw-bold">Verificación por Excel (Conteo 3)</div>
-                    <p class="small text-muted mb-2">Cargue el inventario de la bodega: CODIGO y EXISTENCIA o CANTIDAD. Se busca por código de artículo o código de barras, primero conservando los ceros iniciales y luego quitándolos si no hay coincidencia. La cantidad se redondea a un decimal. No se modifica Conteo 1 ni Conteo 2. Puede cargar la verificación aunque existan conteos pendientes; para aplicar deberá completar las etapas requeridas.</p>
+                    <p class="small text-muted mb-2">Cargue el inventario de la bodega: CODIGO y EXISTENCIA o CANTIDAD. Se busca por código de artículo o código de barras, primero conservando los ceros iniciales y luego quitándolos si no hay coincidencia. La cantidad se redondea a un decimal. Se conserva la localización existente del artículo; si no tiene ningún registro en la toma, se crea en 999. No se modifica Conteo 1 ni Conteo 2. Puede cargar la verificación aunque existan conteos pendientes; para aplicar deberá completar las etapas requeridas.</p>
                     <label for="archivoVerificacion" class="dato-auto-label">Archivo(s) .xlsx de esta toma</label>
                     <input id="archivoVerificacion" class="form-control" type="file" accept=".xlsx" multiple />
                     <div class="form-check mt-2">

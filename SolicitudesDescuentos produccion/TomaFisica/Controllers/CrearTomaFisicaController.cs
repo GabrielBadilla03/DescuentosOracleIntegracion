@@ -660,12 +660,12 @@ public partial class CrearTomaFisicaController : Controller
             .Where(x => x.SECUENCIA == toma.SECUENCIA && x.COD_LOTE == LotePredeterminado)
             .Select(x => new { x.COD_ARTICULO, x.LOCALIZA, x.CONTEO1, x.CONTEO2, x.CONTEO3 })
             .ToListAsync(cancellationToken);
-        var detalles = todos.Where(x => Normalizar(x.LOCALIZA) != LotePredeterminado).ToList();
+        var detalles = todos.Where(x => EsFilaFisica(x.LOCALIZA, x.CONTEO1, x.CONTEO2)).ToList();
         var total = detalles.Count;
         var completos1 = detalles.Count(x => x.CONTEO1 >= 0);
         var completos2 = detalles.Count(x => x.CONTEO2 >= 0);
         var articulos = detalles.Select(x => Normalizar(x.COD_ARTICULO)).Distinct().ToHashSet();
-        var verificados = todos.Where(x => Normalizar(x.LOCALIZA) == LotePredeterminado && x.CONTEO3 >= 0)
+        var verificados = todos.Where(x => x.CONTEO3 >= 0)
             .Select(x => Normalizar(x.COD_ARTICULO)).ToHashSet();
         var completos3 = articulos.Count(x => verificados.Contains(x));
         var conteo1Completo = total > 0 && completos1 == total;
