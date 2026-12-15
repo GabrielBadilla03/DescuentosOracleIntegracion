@@ -66,6 +66,24 @@
         const tx = db.transaction(['preparaciones','conteos'], 'readwrite');
         const done = terminado(tx);
         const store = tx.objectStore('conteos');
+        const ps=tx.objectStore('preparaciones');
+        if(dato.reconteoCiego){
+            if(!Array.isArray(dato.asignaciones)||dato.detalles.length!==0){
+                tx.abort();await done.catch(()=>{});throw new Error('Paquete de reconteo inválido.');
+            }
+            const todas=await request(ps.getAll());
+            const identidad=x=>[x.usuario,x.cia,x.sucursal,x.secuencia].map(v=>String(v).trim().toUpperCase()).join('|');
+            for(const previa of todas.filter(x=>identidad(x)===identidad(dato))){
+                const ops=await request(store.index('por_preparacion').getAll(previa.clave));
+                if(ops.some(x=>['pendiente','error','incierto'].includes(x.estado)&&
+                    (!previa.reconteoCiego||x.tipoOperacion!=='RECONTEO'||previa.clave!==dato.clave||
+                        !dato.asignaciones.some(a=>a.idAsignacion===x.idAsignacion)))) {
+                    tx.abort();await done.catch(()=>{});throw new Error('Hay operaciones anteriores sin confirmar. Revise Enviar y resuelva los pendientes antes de descargar.');
+                }
+                for(const x of ops)if(!['pendiente','error','incierto'].includes(x.estado))store.delete(x.idOperacion);
+                if(previa.clave!==dato.clave)ps.delete(previa.clave);
+            }
+        }
         const anteriores = await request(store.index('por_preparacion').getAll(dato.clave));
         // Nunca sustituir la referencia de una corrección que puede estar en vuelo.
         if (anteriores.some(x=>x.tipoOperacion==='CORRECCION' && ['pendiente','error','incierto'].includes(x.estado))) {
@@ -133,6 +151,26 @@
         store.put(row);
         await done;
         return row;
+    }
+    async function guardarReconteo(k,idAsignacion,cantidad) {
+        const db=await abrir(),tx=db.transaction(['preparaciones','conteos'],'readwrite'),done=terminado(tx);
+        const store=tx.objectStore('conteos');
+        try {
+            const prep=await request(tx.objectStore('preparaciones').get(k));
+            const tarea=prep?.reconteoCiego&&prep.asignaciones?.find(x=>x.idAsignacion===idAsignacion);
+            if(!tarea||tarea.completa)throw new Error('La asignación no está pendiente.');
+            if(!/^[0-9]{1,10}(?:\.[0-9]{1,4})?$/.test(String(cantidad))||Number(cantidad)>=10000000000)
+                throw new Error('Cantidad inválida.');
+            const key=k+'|RECONTEO|'+idAsignacion;
+            const anterior=await request(store.index('por_fila').get(key));
+            if(anterior&&!['pendiente','error'].includes(anterior.estado))
+                throw new Error('La asignación ya fue enviada o requiere revisión.');
+            const row={clave:k,claveFila:key,idOperacion:anterior?.idOperacion||nuevoId(),idAsignacion,
+                tipoOperacion:'RECONTEO',secuencia:prep.secuencia,modo:String(prep.modo),
+                localiza:tarea.localiza,codigoArticulo:tarea.articulo,cantidad:String(cantidad),origen:'',batch:'',
+                estado:'pendiente',guardadoEn:new Date().toISOString(),ultimoError:''};
+            store.put(row);await done;return row;
+        }catch(e){try{tx.abort()}catch{}await done.catch(()=>{});throw e;}
     }
     async function guardarCorreccion(k, datos) {
         const db=await abrir(), tx=db.transaction(['preparaciones','conteos'],'readwrite'), done=terminado(tx);
@@ -211,6 +249,11 @@
             r.ultimoError = mensaje || '';
             if (estado === 'sincronizado') {
                 r.sincronizadoEn = new Date().toISOString();
+                if(r.tipoOperacion==='RECONTEO'){
+                    const ps=tx.objectStore('preparaciones'), prep=await request(ps.get(r.clave));
+                    const tarea=prep?.asignaciones?.find(x=>x.idAsignacion===r.idAsignacion);
+                    if(tarea){tarea.completa=true;ps.put(prep);}
+                }
                 if(r.tipoOperacion==='CORRECCION') {
                     const ps=tx.objectStore('preparaciones'), prep=await request(ps.get(r.clave));
                     const ref=prep?.detalles.find(x=>filaKey(r.clave,x.localiza,x.articulo)===filaKey(r.clave,r.localiza,r.codigoArticulo));
@@ -397,6 +440,6 @@
     window.TomaOfflineDB = {
         listarCodigosPendientes, guardarCodigoPendiente, eliminarCodigoPendiente, estadoCodigoPendiente, listarCodigosIdentidad,
         abrir, clave, guardarPreparacion, listarPreparaciones, obtenerPreparacion,
-        listarConteos, guardarConteo, guardarCorreccion, marcarParaEnvio, tomarParaEnvio, actualizarEstado, eliminarConteo, restaurarRespaldo, aplicarResultado
+        listarConteos, guardarConteo, guardarCorreccion, guardarReconteo, marcarParaEnvio, tomarParaEnvio, actualizarEstado, eliminarConteo, restaurarRespaldo, aplicarResultado
     };
 })();

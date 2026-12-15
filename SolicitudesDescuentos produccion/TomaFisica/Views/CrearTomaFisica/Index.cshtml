@@ -487,6 +487,31 @@
                     </div>
                     <div class="small text-muted mt-1">Código, descripción, cantidad y unidad de medida. Códigos rellenados a 9 caracteres; los mayores se conservan completos.</div>
                 </div>
+                <div id="panelReparto" class="border rounded p-3 mt-3">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div class="fw-bold">Usuarios de la toma y reparto de reconteos</div>
+                        <button id="btnActualizarReparto" class="btn btn-outline-secondary btn-sm" type="button">Actualizar reparto</button>
+                    </div>
+                    <p class="small text-muted mt-2 mb-1">Seleccione los usuarios participantes. Después de completar los conteos y cargar la verificación, genere un reparto equilibrado de las líneas con diferencias. No se asignan líneas a sus autores conocidos.</p>
+                    <div id="alertaReparto" role="status" class="small"></div>
+                    <div class="table-responsive mt-2">
+                        <table class="table table-sm align-middle">
+                            <thead><tr><th>Participa</th><th>Usuario</th><th>Descripción</th><th>Origen de diferencias</th><th>Asignadas</th><th>Completadas</th></tr></thead>
+                            <tbody id="usuariosReparto"></tbody>
+                        </table>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button id="btnGuardarUsuariosToma" type="button" class="btn btn-outline-danger btn-sm">Guardar usuarios</button>
+                        <button id="btnGenerarReparto" type="button" class="btn btn-danger btn-sm">Generar reparto</button>
+                    </div>
+                    <div id="mensajeReparto" class="mensaje" role="status"></div>
+                    <details class="mt-2"><summary>Ver detalle de tareas asignadas</summary>
+                        <div class="table-responsive" style="max-height:45vh;overflow:auto">
+                            <table class="table table-sm"><thead><tr><th>Usuario</th><th>Localización</th><th>Artículo</th><th>Etapa</th><th>Estado</th><th>Reconteo</th></tr></thead>
+                            <tbody id="tareasReparto"></tbody></table>
+                        </div>
+                    </details>
+                </div>
                 <div id="panelDiferencias" class="border rounded p-3 mt-3">
                     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
                         <div class="fw-bold">Diferencias por artículo</div>
@@ -533,6 +558,8 @@
     const urlAplicar = '@Url.Action("AplicarToma", "CrearTomaFisica")';
     const urlVerificacion = '@Url.Action("CargarVerificacionExcel", "CrearTomaFisica")';
     const urlDiferencias = '@Url.Action("DiferenciasExcel", "CrearTomaFisica")';
+    const urlConsultarReparto = '@Url.Action("ConsultarReparto", "CrearTomaFisica")';
+    const urlGuardarReparto = '@Url.Action("GuardarReparto", "CrearTomaFisica")';
     const urlEliminarLinea = '@Url.Action("EliminarLineaDiferencia", "CrearTomaFisica")';
     const urlExportar = '@Url.Action("DescargarConteoExcel", "CrearTomaFisica")';
 
@@ -564,6 +591,7 @@
     const porId = id => document.getElementById(id);
     let cargandoExcel = false, versionDiferencias = 0, ultimaToma = null, aplicando = false, eliminandoLinea = false;
     let diferenciasListas = false, filasActuales = [];
+    let repartoActual=null, versionReparto=0, secuenciaReparto=0, guardandoReparto=false, cargandoReparto=false;
     const selecciones = new Map();
     function puedeSeleccionar() {
         return ultimaToma?.estado === 'L' &&
@@ -579,6 +607,7 @@
         porId('instruccionesSeleccion').classList.toggle('d-none-forzada',!seleccionar);
         porId('avanceSeleccion').textContent=diferenciasListas?elegidos+' / '+total+' diferencias seleccionadas':'Consultando diferencias…';
         btnAplicarToma.disabled=!secuenciaConsulta || cargandoExcel || aplicando || eliminandoLinea ||
+            guardandoReparto || cargandoReparto || !repartoActual || secuenciaReparto!==secuenciaConsulta || repartoActual.pendientes>0 ||
             ((toma?.requiereVerificacion || toma?.requiereConteo2) ?
                 !(seleccionar && diferenciasListas && fisicosListos && elegidos===total) : toma?.puedeAplicar!==true);
         if(seleccionar && diferenciasListas && fisicosListos)
@@ -586,7 +615,8 @@
                 'Seleccione la cantidad correcta de los '+(total-elegidos)+' artículos pendientes de revisión.';
         else if(toma) resumenAplicacion.textContent=toma.motivoAplicacion??'';
         for(const control of porId('filasDiferencias').querySelectorAll('select, button[data-eliminar-linea]'))
-            control.disabled=cargandoExcel||aplicando||eliminandoLinea||!diferenciasListas;
+            control.disabled=cargandoExcel||aplicando||eliminandoLinea||guardandoReparto||!diferenciasListas||
+                (control.hasAttribute('data-eliminar-linea')&&repartoActual?.pendientes>0);
     }
     const resumenAplicacion = document.getElementById('resumenAplicacion');
 
@@ -841,7 +871,7 @@
         porId('difHeadSeleccion').hidden=!puedeSeleccionar();
         porId('difHeadFinal').hidden=!puedeSeleccionar() && toma.estado!=='A';
         porId('difHeadLineas').hidden=toma.estado!=='L';
-        if(recargarDiferencias) void cargarDiferencias();
+        if(recargarDiferencias) { void cargarDiferencias(); void cargarReparto(); }
 
         document.getElementById('detSecuencia').textContent = toma.secuencia ?? '';
         document.getElementById('detCia').textContent = toma.codCia ?? '';
@@ -937,8 +967,82 @@
         }
     }
 
+    function estadoReparto() {
+        const bloqueado=guardandoReparto||cargandoReparto||aplicando||eliminandoLinea||cargandoExcel||
+            secuenciaReparto!==secuenciaConsulta||!repartoActual;
+        porId('btnGuardarUsuariosToma').disabled=bloqueado||ultimaToma?.estado!=='L';
+        porId('btnGenerarReparto').disabled=bloqueado||ultimaToma?.estado!=='L'||!repartoActual?.listo;
+        for(const check of porId('usuariosReparto').querySelectorAll('input'))check.disabled=bloqueado||ultimaToma?.estado!=='L';
+    }
+    async function cargarReparto() {
+        if(!secuenciaConsulta||!ultimaToma)return;
+        const secuencia=secuenciaConsulta, version=++versionReparto;
+        repartoActual=null;secuenciaReparto=secuencia;cargandoReparto=true;
+        estadoReparto();actualizarEstadoAplicacion();
+        porId('usuariosReparto').replaceChildren();porId('tareasReparto').replaceChildren();
+        try{
+            const r=await fetch(urlConsultarReparto+'?secuencia='+secuencia,{headers:{Accept:'application/json'},cache:'no-store'});
+            const data=await leerJson(r);
+            if(version!==versionReparto||secuencia!==secuenciaConsulta)return;
+            if(!r.ok||!data?.ok)throw new Error(errorServidor(data,'No se pudo consultar el reparto.'));
+            repartoActual=data;
+            const estad=new Map((data.estadisticas||[]).map(x=>[String(x.usuario).trim().toUpperCase(),x]));
+            for(const u of data.usuarios||[]){
+                const tr=porId('usuariosReparto').insertRow();
+                const check=document.createElement('input');check.type='checkbox';check.className='form-check-input';
+                check.value=u.codigo;check.checked=!!u.seleccionado;check.setAttribute('aria-label','Asignar a '+u.codigo);
+                tr.insertCell().append(check);tr.insertCell().textContent=u.codigo;tr.insertCell().textContent=u.descripcion;
+                const st=estad.get(String(u.codigo).trim().toUpperCase()), td=tr.insertCell();
+                td.textContent=st?st.cantidad+' ('+st.porcentaje+'%)':'0';
+                if(st?.alerta)td.className='text-danger fw-bold';
+                tr.insertCell().textContent=u.asignadas;tr.insertCell().textContent=u.completas;
+            }
+            for(const tarea of data.tareas||[]){
+                const tr=porId('tareasReparto').insertRow();
+                for(const v of [tarea.usuario,tarea.localiza,tarea.articulo,'T'+tarea.modo,tarea.completa?'Completado':'Pendiente',tarea.cantidad??'—'])
+                    tr.insertCell().textContent=v;
+            }
+            const alertas=(data.estadisticas||[]).filter(x=>x.alerta);
+            const mensaje='Líneas con diferencias: '+data.total+' · Pendientes: '+data.pendientes+
+                ' · Completadas: '+data.completas+' · Sin autor comprobable: '+data.sinAutor+
+                ' · Sin localización/conteo físico revisable: '+data.sinUbicacion+'.'+
+                (alertas.length?' Atención: '+alertas.map(x=>x.usuario+' ('+x.porcentaje+'%)').join(', ')+
+                    '. Revise si desea excluir estos usuarios antes de generar el reparto.':'')+
+                (!data.listo?' Complete conteos y verificación antes de repartir.':'');
+            porId('alertaReparto').textContent=mensaje;
+            porId('alertaReparto').className=alertas.length?'alert alert-warning py-2 mt-2':'small text-muted mt-2';
+        }catch(e){if(version===versionReparto&&secuencia===secuenciaConsulta)mostrarMensaje(porId('mensajeReparto'),e.message,'error');}
+        finally{if(version===versionReparto){cargandoReparto=false;estadoReparto();actualizarEstadoAplicacion();actualizarBotonVerificacion();}}
+    }
+    async function guardarReparto(generar){
+        if(guardandoReparto||cargandoReparto||cargandoExcel||aplicando||eliminandoLinea||
+            secuenciaReparto!==secuenciaConsulta||ultimaToma?.estado!=='L')return;
+        const usuarios=[...porId('usuariosReparto').querySelectorAll('input:checked')].map(x=>x.value);
+        if(generar&&!usuarios.length){mostrarMensaje(porId('mensajeReparto'),'Seleccione al menos un usuario.','error');return;}
+        if(generar){
+            const elegidos=new Set(usuarios.map(x=>String(x).trim().toUpperCase()));
+            const alertas=(repartoActual?.estadisticas||[]).filter(x=>x.alerta&&elegidos.has(x.usuario));
+            if(!confirm('¿Generar/reemplazar el reparto pendiente? Se conservan los reconteos completados.'+
+                (alertas.length?' Advertencia: '+alertas.map(x=>x.usuario+' '+x.porcentaje+'%').join(', ')+' concentran muchas diferencias.':'')+
+                ' Los usuarios deberán descargar nuevamente la toma.'))return;
+        }
+        const secuencia=secuenciaConsulta, body=new FormData();
+        body.append('__RequestVerificationToken',token);body.append('secuencia',String(secuencia));
+        body.append('usuariosJson',JSON.stringify(usuarios));body.append('generar',String(generar));
+        guardandoReparto=true;estadoReparto();actualizarEstadoAplicacion();actualizarBotonVerificacion();
+        try{
+            const r=await fetch(urlGuardarReparto,{method:'POST',body,headers:{Accept:'application/json'}});
+            const data=await leerJson(r);
+            if(!r.ok||!data?.ok)throw new Error(errorServidor(data,'No se guardó el reparto.'));
+            if(secuencia===secuenciaConsulta){await cargarReparto();mostrarMensaje(porId('mensajeReparto'),data.mensaje,'ok');}
+        }catch(e){if(secuencia===secuenciaConsulta)mostrarMensaje(porId('mensajeReparto'),e.message,'error');}
+        finally{guardandoReparto=false;estadoReparto();actualizarEstadoAplicacion();actualizarBotonVerificacion();}
+    }
+    porId('btnActualizarReparto').addEventListener('click',()=>void cargarReparto());
+    porId('btnGuardarUsuariosToma').addEventListener('click',()=>void guardarReparto(false));
+    porId('btnGenerarReparto').addEventListener('click',()=>void guardarReparto(true));
     async function eliminarLineaDiferencia(fila, linea, secuencia) {
-        if(eliminandoLinea||cargandoExcel||aplicando||!diferenciasListas||
+        if(eliminandoLinea||cargandoExcel||aplicando||guardandoReparto||!diferenciasListas||repartoActual?.pendientes>0||
             secuencia!==secuenciaConsulta||ultimaToma?.estado!=='L')return;
         const texto='¿Eliminar toda la línea física del artículo '+fila.codigo+' en localización '+linea.localiza+
             '? Se eliminarán Conteo 1 y Conteo 2 de esa ubicación. Se conservará la verificación Excel. Esta acción es definitiva.';
@@ -967,6 +1071,7 @@
             eliminandoLinea=false;
             if(secuencia===secuenciaConsulta){
                 await cargarDiferencias();
+                await cargarReparto();
                 mostrarMensaje(porId('mensajeDiferencias'),mensaje,exito?'ok':'error');
             }
             actualizarBotonVerificacion();actualizarEstadoAplicacion();
@@ -1087,7 +1192,7 @@
         }
     }
     function actualizarBotonVerificacion() {
-        porId('btnCargarVerificacion').disabled = cargandoExcel || aplicando || eliminandoLinea ||
+        porId('btnCargarVerificacion').disabled = cargandoExcel || aplicando || eliminandoLinea || guardandoReparto || repartoActual?.pendientes>0 ||
             !secuenciaConsulta || ultimaToma?.estado !== 'L' ||
             ultimaToma?.requiereVerificacion !== true || !porId('archivoVerificacion').files.length;
     }
@@ -1100,7 +1205,7 @@
     });
 
     async function cargarVerificacion() {
-        if(cargandoExcel||aplicando||eliminandoLinea||!secuenciaConsulta||!ultimaToma ||
+        if(cargandoExcel||aplicando||eliminandoLinea||guardandoReparto||repartoActual?.pendientes>0||!secuenciaConsulta||!ultimaToma ||
             ultimaToma.estado!=='L'||ultimaToma.requiereVerificacion!==true) return;
         const secuencia=secuenciaConsulta;
         const archivos=porId('archivoVerificacion').files;
@@ -1151,7 +1256,7 @@
         }
     }
     porId('btnCargarVerificacion').addEventListener('click',cargarVerificacion);
-    porId('btnDiferencias').addEventListener('click',cargarDiferencias);
+    porId('btnDiferencias').addEventListener('click',()=>{void cargarDiferencias();void cargarReparto();});
     porId('btnExportarExcel').addEventListener('click',()=>{
         if(!secuenciaConsulta)return;
         window.location.href=urlExportar+'?secuencia='+encodeURIComponent(secuenciaConsulta)+'&etapa='+encodeURIComponent(porId('etapaExportar').value);

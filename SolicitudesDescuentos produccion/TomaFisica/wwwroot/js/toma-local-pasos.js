@@ -14,6 +14,7 @@ function activar(nombre) {
         nombre = sesion ? 'tomas' : 'acceso';
     }
     if (nombre === 'tomas' && !sesion && !preparada) nombre='acceso';
+    if(nombre==='captura'&&document.documentElement.classList.contains('reconteo-ciego'))nombre='consulta';
     actual=nombre;
     // Los pasos de conteo/consulta usan el ancho y la retícula del reporte web,
     // mientras que acceso y descarga conservan las pantallas compactas.
@@ -65,7 +66,7 @@ document.addEventListener('tomafisica:sesion-recuperada',()=>{
 });
 document.addEventListener('tomafisica:preparada',async ev=>{
     preparada=await detectarPreparaciones();
-    if(!ev.detail?.permanecer) activar('captura');
+    if(!ev.detail?.permanecer) activar(ev.detail?.reconteoCiego?'consulta':'captura');
 });
 document.addEventListener('tomafisica:sync-fin',()=>{activar('sync');});
 $('continuarOffline').addEventListener('click',()=>activar('captura'));

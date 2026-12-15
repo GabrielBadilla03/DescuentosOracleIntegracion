@@ -111,14 +111,15 @@
 
     }
     async function cargarPreparaciones(seleccionar = '') {
-        const todas = await DB.listarPreparaciones();
+        const identidad=localStorage.getItem('toma-identidad-activa')||'';
+        const todas = (await DB.listarPreparaciones()).filter(x=>!identidad||upper(x.usuario)===identidad);
         preparaciones = todas;
         for (const [sel] of selectoresPreparados) {
             const lista=$(sel);
             lista.replaceChildren(new Option(todas.length?'Seleccione una toma':'No hay tomas preparadas',''));
             lista.disabled=!todas.length;
             for(const p of todas)
-                lista.add(new Option('Toma '+p.secuencia+' · '+etapaNombre(p.modo)+' · '+p.bodega+' · '+p.usuario,p.clave));
+                lista.add(new Option('Toma '+p.secuencia+' · '+(p.reconteoCiego?'Reconteos asignados':etapaNombre(p.modo))+' · '+p.bodega+' · '+p.usuario,p.clave));
         }
         if (!todas.length) {
             $('guardar').disabled = true;
@@ -150,13 +151,16 @@
             $('infoSecuenciaLocal').textContent = String(snapshot.secuencia);
             $('infoBodegaLocal').textContent = snapshot.bodega +
                 (snapshot.descripcionBodega ? ' - '+snapshot.descripcionBodega : '');
-            $('infoTipoLocal').textContent = 'Conteo ' + snapshot.modo;
+            $('infoTipoLocal').textContent = snapshot.reconteoCiego?'Reconteo asignado':'Conteo ' + snapshot.modo;
             $('infoEstadoLocal').textContent = 'Offline';
             $('datosToma').textContent = 'Usuario: '+snapshot.usuario+
                 ' · '+snapshot.articulos.length+' artículos · '+
                 snapshot.localizaciones.length+' localizaciones';
             $('instruccionCapturaLocal').textContent = 'Localización → artículo → cajas → cantidad final → batch.';
-            $('guardar').disabled = false;
+            $('guardar').disabled = !!snapshot.reconteoCiego;
+            $('formCaptura').hidden = !!snapshot.reconteoCiego;
+            $('avisoReconteoCaptura').hidden = !snapshot.reconteoCiego;
+            document.documentElement.classList.toggle('reconteo-ciego',!!snapshot.reconteoCiego);
             $('formCaptura').reset();
             try { $('localiza').value=locAnterior||localStorage.getItem('toma-localiza:'+key)||''; }
             catch { $('localiza').value=locAnterior; }
@@ -167,7 +171,7 @@
             mensaje('mensajeCaptura','');
             await refrescarFilas();
             estado('Modo local listo. Los datos de esta preparación se consultan sin internet.', 'ok');
-            if (!$('pasoCaptura').hidden) enfocarCampo($('localiza').value?'codigo':'localiza');
+            if (!$('pasoCaptura').hidden && !snapshot.reconteoCiego) enfocarCampo($('localiza').value?'codigo':'localiza');
             if (!$('pasoConsulta').hidden) void consultarLocal();
         } catch(e) {
             estado(e.message,'error');
@@ -430,6 +434,46 @@
         }
         if(diferencias.length>200) $('tituloResultadoLocal').textContent+=' · Primeros 200, filtre por artículo o localización.';
     }
+    function mostrarReconteosAsignados(lista,localiza,codigo){
+        const tareas=(snapshot.asignaciones||[]).slice().sort((a,b)=>a.localiza.localeCompare(b.localiza)||a.articulo.localeCompare(b.articulo));
+        const ops=new Map(filas.filter(x=>x.tipoOperacion==='RECONTEO').map(x=>[x.idAsignacion,x]));
+        const visibles=tareas.filter(t=>(!localiza||upper(t.localiza)===localiza)&&(!codigo||upper(t.articulo)===codigo));
+        $('tituloResultadoLocal').textContent=tareas.filter(x=>x.completa||ops.get(x.idAsignacion)?.estado==='sincronizado').length+
+            ' / '+tareas.length+' reconteos confirmados · '+visibles.length+' resultados';
+        mensaje('mensajeConsultaLocal','Reconteo ciego: visite la localización, cuente el artículo y registre las unidades encontradas.','ok');
+        for(const tarea of visibles){
+            const op=ops.get(tarea.idAsignacion), completa=tarea.completa||op?.estado==='sincronizado';
+            const item=document.createElement('div');item.className='consulta-item';
+            const loc=document.createElement('strong');loc.textContent='Localización: '+tarea.localiza;
+            const art=document.createElement('div');art.className='consulta-articulo';art.textContent=tarea.articulo;
+            const desc=document.createElement('div');desc.textContent=articulos.get(upper(tarea.articulo))?.descripcion||'';
+            item.append(loc,art,desc);
+            if(completa){
+                const ok=document.createElement('small');ok.textContent='Reconteo confirmado';ok.className='text-success';item.append(ok);
+            }else{
+                const etiqueta=document.createElement('label');etiqueta.textContent='Cantidad encontrada (unidades)';
+                const entrada=document.createElement('input');entrada.inputMode='decimal';entrada.className='form-control';
+                entrada.placeholder='Digite el reconteo';entrada.value=op?.cantidad??'';
+                const boton=document.createElement('button');boton.type='button';boton.className='boton principal pequeno';boton.textContent='Guardar reconteo';
+                const nota=document.createElement('small');nota.textContent=op?op.estado+' · '+(op.ultimoError||'Pendiente de enviar'):'Diferencia asignada';
+                const bloqueado=op&&['incierto','conflicto'].includes(op.estado);entrada.disabled=!!bloqueado;boton.disabled=!!bloqueado;
+                const clave=snapshot.clave;
+                const guardar=async()=>{
+                    if(bloquearCambioToma()||snapshot?.clave!==clave)return;
+                    const cantidad=entrada.value.trim().replace(',','.');
+                    if(!cantidadValida(cantidad)||Number(cantidad)>=10000000000){nota.textContent='Cantidad inválida.';return;}
+                    guardandoLocal=true;boton.disabled=true;
+                    try{await DB.guardarReconteo(clave,tarea.idAsignacion,cantidad);await refrescarFilas();}
+                    catch(e){nota.textContent=e.message;}
+                    finally{guardandoLocal=false;boton.disabled=false;}
+                };
+                boton.addEventListener('click',guardar);
+                entrada.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void guardar();}});
+                item.append(etiqueta,entrada,boton,nota);
+            }
+            lista.append(item);
+        }
+    }
     async function consultarLocal() {
         const lista = $('listaConsultaLocal');
         lista.replaceChildren();
@@ -448,6 +492,7 @@
             $('tituloResultadoLocal').textContent='';
             return;
         }
+        if(snapshot.reconteoCiego){mostrarReconteosAsignados(lista,localiza,codigo);return;}
         const filtroEstado = $('consultaEstado').value;
         if(filtroEstado==='diferencias'){mostrarDiferencias(lista,localiza,codigo);return;}
         const normales=filas.filter(x=>x.tipoOperacion!=='CORRECCION');
@@ -546,6 +591,7 @@
     }
     function resolverArticulo(entrada) {
         if (!snapshot) throw new Error('Seleccione una toma preparada.');
+        if (snapshot.reconteoCiego) throw new Error('Use Consulta para registrar las diferencias asignadas.');
         let codigo = upper(entrada);
         let cantidadCodigo = '';
         const delimiter = snapshot.delimitador || '%';
@@ -826,7 +872,7 @@
                             idOperacion:op.idOperacion, secuencia:op.secuencia, modo:op.modo,
                             localiza:op.localiza,codigoArticulo:op.codigoArticulo,
                             cantidad:op.cantidad,origen:op.origen,batch:op.batch,
-                            tipoOperacion:op.tipoOperacion,cantidadAnterior:op.cantidadAnterior
+                            tipoOperacion:op.tipoOperacion,cantidadAnterior:op.cantidadAnterior,idAsignacion:op.idAsignacion
                         })
                     });
                     data = await resp.json().catch(()=>({mensaje:'Respuesta inválida del servidor.'}));
@@ -868,6 +914,7 @@
     async function respaldo(paraSincronizar = false) {
         if (!snapshot) {estado('Primero seleccione una toma preparada.','error');return;}
         const preparada = snapshot;
+        if(preparada.reconteoCiego){estado('Los reconteos asignados se envían directamente desde Enviar.','error');return;}
         const todosConteos = await DB.listarConteos(preparada.clave);
         if(todosConteos.some(x=>x.tipoOperacion==='CORRECCION'&&x.estado!=='sincronizado')){
             estado('Sincronice las correcciones desde Enviar antes de exportar archivos.','error');return;
@@ -943,6 +990,8 @@
         $('consultaEstado').value='';
         void consultarLocal();
     });
+    for(const evento of ['tomafisica:sesion','tomafisica:sesion-recuperada'])
+        document.addEventListener(evento,()=>{void cargarPreparaciones();});
     document.addEventListener('tomafisica:preparada',e=>{
         void cargarPreparaciones(e.detail?.clave || '');
     });

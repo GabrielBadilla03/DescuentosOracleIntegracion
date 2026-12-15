@@ -29,7 +29,10 @@ function setConectado(ok, usuario='') {
     // No repetir «Iniciar sesión» cuando las tomas del servidor ya están disponibles.
     $('irLoginTomas').hidden = ok;
     $('estadoIis').textContent = ok ? 'Sesión: '+usuario : 'Sin iniciar sesión';
-    if (ok) $('passwordIis').value='';
+    if (ok) {
+        $('passwordIis').value='';
+        try{localStorage.setItem('toma-identidad-activa',norm(usuario));}catch{}
+    }
 }
 let versionLista = 0;
 async function listar(consecutivo = '') {
@@ -118,8 +121,8 @@ $('prepararTomaIis').addEventListener('click',async()=>{
             (estado.sucursal && norm(estado.sucursal)!==norm(datos.sucursal)))
             throw new Error('La preparación no corresponde al usuario autenticado.');
         const clave=await DB.guardarPreparacion(datos);
-        document.dispatchEvent(new CustomEvent('tomafisica:preparada',{detail:{clave}}));
-        aviso('Toma '+secuencia+', etapa '+modo+', preparada localmente. Puede desconectar internet y contar.');
+        document.dispatchEvent(new CustomEvent('tomafisica:preparada',{detail:{clave,reconteoCiego:!!datos.reconteoCiego}}));
+        aviso(datos.reconteoCiego?'Reconteos asignados descargados. Vaya a Consulta; puede trabajar sin internet.':'Toma '+secuencia+', etapa '+modo+', preparada localmente. Puede desconectar internet y contar.');
     } catch(e) {aviso(e.message,true);}
     finally {$('prepararTomaIis').disabled=false;}
 });
@@ -180,7 +183,7 @@ $('sincronizarIis').addEventListener('click',async()=>{
                     idOperacion:op.idOperacion,secuencia:op.secuencia,modo:op.modo,
                     localiza:op.localiza,codigoArticulo:op.codigoArticulo,
                     cantidad:op.cantidad,origen:op.origen,batch:op.batch,
-                    tipoOperacion:op.tipoOperacion,cantidadAnterior:op.cantidadAnterior
+                    tipoOperacion:op.tipoOperacion,cantidadAnterior:op.cantidadAnterior,idAsignacion:op.idAsignacion
                 });
                 for(let intento=0; intento<3; intento++){
                     respuesta=await api('sincronizar',{method:'POST',

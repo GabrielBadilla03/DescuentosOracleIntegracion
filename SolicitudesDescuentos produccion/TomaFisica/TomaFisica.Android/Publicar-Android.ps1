@@ -2,8 +2,8 @@
 [CmdletBinding()]
 param(
     [string]$ServidorWeb = 'http://190.61.84.124:84/TOMAFIS/',
-    [string]$VersionApp = '1.2.3',
-    [ValidateRange(1,2100000000)][int]$CodigoVersion = 6,
+    [string]$VersionApp = '1.3.0',
+    [ValidateRange(1,2100000000)][int]$CodigoVersion = 7,
     [switch]$Release,
     [switch]$Instalar,
     [switch]$Abrir,
