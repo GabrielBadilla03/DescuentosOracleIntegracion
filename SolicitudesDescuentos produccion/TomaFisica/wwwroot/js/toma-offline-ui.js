@@ -110,8 +110,22 @@
         previos = new Map((data.detalles || []).map(x => [filaKey(x.localiza,x.articulo),x]));
 
     }
+    function identidadLocal(){
+        try{return localStorage.getItem('toma-identidad-activa')||'';}catch{return '';}
+    }
+    function limpiarPreparacionVisible(){
+        snapshot=null;filas=[];seleccionarCatalogos({});
+        $('guardar').disabled=true;$('formCaptura').hidden=true;
+        $('avisoReconteoCaptura').hidden=true;
+        document.documentElement.classList.remove('reconteo-ciego');
+        $('listaConsultaLocal').replaceChildren();$('tituloResultadoLocal').textContent='';
+        $('ultimosLista').replaceChildren();$('registros').replaceChildren();
+        $('datosToma').textContent='';$('resumen').textContent='';$('pendientes').textContent='0 pendientes';
+        for(const id of ['infoSecuenciaLocal','infoBodegaLocal','infoTipoLocal','infoEstadoLocal','fechaPreparacion'])
+            $(id).textContent='—';
+    }
     async function cargarPreparaciones(seleccionar = '') {
-        const identidad=localStorage.getItem('toma-identidad-activa')||'';
+        const identidad=identidadLocal();
         const todas = (await DB.listarPreparaciones()).filter(x=>!identidad||upper(x.usuario)===identidad);
         preparaciones = todas;
         for (const [sel] of selectoresPreparados) {
@@ -122,7 +136,7 @@
                 lista.add(new Option('Toma '+p.secuencia+' · '+(p.reconteoCiego?'Reconteos asignados':etapaNombre(p.modo))+' · '+p.bodega+' · '+p.usuario,p.clave));
         }
         if (!todas.length) {
-            $('guardar').disabled = true;
+            limpiarPreparacionVisible();
             estado('No hay datos offline. Conéctese y prepare una toma desde Tomas.', 'error');
             return;
         }
@@ -137,7 +151,8 @@
         clearTimeout(temporizadorLocal); temporizadorLocal=null; articuloPrecargado='';
         try {
             snapshot = await DB.obtenerPreparacion(key);
-            if (!snapshot) throw new Error('No se encontró la toma preparada.');
+            if (!snapshot || (identidadLocal() && upper(snapshot.usuario)!==identidadLocal()))
+                throw new Error('No se encontró una toma preparada para el usuario actual.');
             seleccionarCatalogos(snapshot);
             await refrescarCodigosPendientes();
             sincronizarSelectores(key);
@@ -174,8 +189,8 @@
             if (!$('pasoCaptura').hidden && !snapshot.reconteoCiego) enfocarCampo($('localiza').value?'codigo':'localiza');
             if (!$('pasoConsulta').hidden) void consultarLocal();
         } catch(e) {
+            limpiarPreparacionVisible();
             estado(e.message,'error');
-            $('guardar').disabled = true;
         } finally { preparando = false; }
     }
     function mostrarVentana(tipo) {
@@ -968,7 +983,7 @@
     });
     for (const b of document.querySelectorAll('[data-etapa]')) {
         b.addEventListener('click',async()=>{
-            const preparados=await DB.listarPreparaciones();
+            const preparados=(await DB.listarPreparaciones()).filter(x=>!identidadLocal()||upper(x.usuario)===identidadLocal());
             const candidatas=preparados.filter(x=>String(x.modo)===b.dataset.etapa);
             const nueva=candidatas.find(x=>Number(x.secuencia)===Number(snapshot?.secuencia)&&upper(x.usuario)===upper(snapshot?.usuario)&&upper(x.cia)===upper(snapshot?.cia)&&upper(x.sucursal)===upper(snapshot?.sucursal)) || (candidatas.length===1?candidatas[0]:null);
             if (!nueva) {
@@ -991,7 +1006,7 @@
         void consultarLocal();
     });
     for(const evento of ['tomafisica:sesion','tomafisica:sesion-recuperada'])
-        document.addEventListener(evento,()=>{void cargarPreparaciones();});
+        document.addEventListener(evento,()=>{limpiarPreparacionVisible();void cargarPreparaciones();});
     document.addEventListener('tomafisica:preparada',e=>{
         void cargarPreparaciones(e.detail?.clave || '');
     });

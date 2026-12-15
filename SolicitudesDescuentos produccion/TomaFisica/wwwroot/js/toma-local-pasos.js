@@ -44,14 +44,16 @@ function activar(nombre) {
     if (nombre==='consulta') $('tabConsultar').click();
 }
 async function detectarPreparaciones() {
-    const rows=await DB.listarPreparaciones();
+    let usuario='';try{usuario=localStorage.getItem('toma-identidad-activa')||'';}catch{}
+    const rows=(await DB.listarPreparaciones()).filter(x=>!usuario||String(x.usuario).trim().toUpperCase()===usuario);
     preparada=rows.length>0;
     $('continuarOffline').hidden=!preparada;
     $('abrirTomaLocal').disabled=!preparada;
     return preparada;
 }
-document.addEventListener('tomafisica:sesion',()=>{
+document.addEventListener('tomafisica:sesion',async()=>{
     sesion=true;
+    await detectarPreparaciones();
     activar(rutaPendiente || 'tomas');
     rutaPendiente=null;
 });
@@ -60,8 +62,9 @@ document.addEventListener('tomafisica:sesion-cerrada',()=>{
     rutaPendiente=null;
     activar('acceso');
 });
-document.addEventListener('tomafisica:sesion-recuperada',()=>{
+document.addEventListener('tomafisica:sesion-recuperada',async()=>{
     sesion=true;
+    await detectarPreparaciones();
     if (!preparada) activar('tomas');
 });
 document.addEventListener('tomafisica:preparada',async ev=>{

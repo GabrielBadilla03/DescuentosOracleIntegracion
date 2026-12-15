@@ -126,6 +126,8 @@ GROUP BY TRIM(R.BATCH), TRIM(R.ARTICULO)";
             finally { await _context.Database.CloseConnectionAsync(); }
         }
 
+        if (await _context.Set<INV_TOMA_DIF_ASIG>().AnyAsync(x => x.SECUENCIA == secuencia, cancellationToken))
+            return await PrepararReconteoCiegoAsync(toma, validacion.Bodega!, usuario, cancellationToken);
         var delimitador = _configuration["TomaFisica:DELIMITADOR"]?.Trim();
         if (string.IsNullOrWhiteSpace(delimitador)) delimitador = "%";
         return Json(new

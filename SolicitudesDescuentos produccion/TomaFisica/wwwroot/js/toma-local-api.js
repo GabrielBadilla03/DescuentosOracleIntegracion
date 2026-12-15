@@ -142,7 +142,7 @@ $('sincronizarIis').addEventListener('click',async()=>{
     }
     const pendientes=(await DB.listarConteos(clave))
         .filter(x=>['pendiente','incierto','error'].includes(x.estado));
-    const codigosPendientes=(await DB.listarCodigosIdentidad(preparada)).filter(x=>x.estado!=='sincronizado');
+    const codigosPendientes=preparada.reconteoCiego?[]:(await DB.listarCodigosIdentidad(preparada)).filter(x=>x.estado!=='sincronizado');
     if(!pendientes.length&&!codigosPendientes.length){aviso('No hay conteos ni códigos pendientes de sincronizar.');return;}
     if(!confirm('¿Enviar '+pendientes.length+' conteos y '+codigosPendientes.length+' códigos de barras al servidor? Las correcciones explícitas actualizarán solo la cantidad física si el valor original no cambió.'))return;
     let codOk=0,codError=0;

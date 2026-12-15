@@ -13,10 +13,10 @@ public partial class CrearTomaFisicaController
         var tipo = Normalizar(toma.TIPO);
         var usa2 = tipo is "2" or "3";
         var usa3 = tipo is "3" or "4";
-        var revisados = (await _context.Set<INV_TOMA_DIF_ASIG>().AsNoTracking()
+        var tareas = await _context.Set<INV_TOMA_DIF_ASIG>().AsNoTracking()
             .Where(x => x.SECUENCIA == toma.SECUENCIA && x.FECHA_CONTEO != null)
-            .Select(x => x.COD_ARTICULO).ToListAsync(ct))
-            .Select(Normalizar).ToHashSet(StringComparer.Ordinal);
+            .OrderBy(x => x.COD_ARTICULO).ThenBy(x => x.LOCALIZA).ToListAsync(ct);
+        var revisados = tareas.Select(x=>Normalizar(x.COD_ARTICULO)).ToHashSet(StringComparer.Ordinal);
         using var libro = new XLWorkbook();
         var hoja = libro.Worksheets.Add("Diferencias finales");
         var columnas = new List<string> { "CODIGO", "DESCRIPCION", "CANT FINAL", "T1" };
@@ -51,8 +51,11 @@ public partial class CrearTomaFisicaController
                 var celda = hoja.Cell(i,c++);
                 if (!cantidad.HasValue) return;
                 celda.Value = (double)cantidad.Value;
-                if (diferencia && cantidad.Value != 0)
-                    celda.Style.Font.FontColor = cantidad.Value < 0 ? XLColor.DarkRed : XLColor.DarkGreen;
+                if (diferencia)
+                {
+                    celda.Style.NumberFormat.Format = "+0.####;-0.####;0";
+                    if(cantidad.Value!=0) celda.Style.Font.FontColor = cantidad.Value < 0 ? XLColor.DarkRed : XLColor.DarkGreen;
+                }
             }
             Cantidad(fila.CantidadFinal); Cantidad(fila.Conteo1);
             if (usa2) Cantidad(fila.Conteo2);
@@ -70,6 +73,34 @@ public partial class CrearTomaFisicaController
         notas.Cell(4,1).Value = "Referencia: Excel si aplica; si no, T2 o T1. Sin referencia, celda vacía.";
         notas.Cell(5,1).Value = "Incluye diferencias vigentes y artículos con reconteos asignados completados.";
         notas.Column(1).Width = 110;
+        if(tareas.Count>0)
+        {
+            var auditoria=libro.Worksheets.Add("Reconteos");
+            var titulos=new List<string>{"CODIGO","LOCALIZACION","USUARIO ORIGINAL","USUARIO RECONTEO","ETAPA","T1 ANTES"};
+            if(usa2)titulos.Add("T2 ANTES");
+            if(usa3)titulos.Add("VERIFICACION ANTES");
+            titulos.Add("CANTIDAD RECONTADA");
+            for(int c=0;c<titulos.Count;c++)auditoria.Cell(1,c+1).Value=titulos[c];
+            auditoria.Range(1,1,1,titulos.Count).Style.Font.Bold=true;
+            auditoria.Range(1,1,1,titulos.Count).Style.Fill.BackgroundColor=XLColor.LightGray;
+            auditoria.Column(1).Style.NumberFormat.Format="@";
+            int r=2;
+            foreach(var t in tareas)
+            {
+                int c=1;
+                auditoria.Cell(r,c++).Value=CodigoExportado(t.COD_ARTICULO);
+                auditoria.Cell(r,c++).Value=t.LOCALIZA;
+                auditoria.Cell(r,c++).Value=t.USUARIO_ORIGINAL??"";
+                auditoria.Cell(r,c++).Value=t.COD_USUARIO;
+                auditoria.Cell(r,c++).Value="T"+t.MODO;
+                void Valor(decimal? v){var celda=auditoria.Cell(r,c++);if(v.HasValue)celda.Value=(double)v.Value;}
+                Valor(t.T1_ORIGINAL);if(usa2)Valor(t.T2_ORIGINAL);if(usa3)Valor(t.T3_ORIGINAL);Valor(t.CANTIDAD);
+                r++;
+            }
+            auditoria.Columns(1,titulos.Count).Width=23;
+            auditoria.SheetView.FreezeRows(1);
+            auditoria.Range(1,1,r-1,titulos.Count).SetAutoFilter();
+        }
         using var ms = new MemoryStream(); libro.SaveAs(ms);
         return File(ms.ToArray(),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             $"Diferencias_finales_{toma.SECUENCIA}.xlsx");

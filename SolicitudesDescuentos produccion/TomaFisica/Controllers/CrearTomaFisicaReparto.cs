@@ -44,10 +44,12 @@ public partial class CrearTomaFisicaController
             .ToDictionary(g => g.Key, g => g.ToList());
         var modo = Normalizar(toma.TIPO) is "2" or "3" ? "2" : "1";
         var candidatos = new List<CandidatoReconteo>();
-        int sinUbicacion = 0, sinAutor = 0;
+        var articulosFisicos=filas.Where(x=>EsFilaFisica(x.LOCALIZA,x.CONTEO1,x.CONTEO2))
+            .Select(x=>Normalizar(x.COD_ARTICULO)).ToHashSet();
+        int sinUbicacion = codigos.Count(x=>!articulosFisicos.Contains(x)), sinAutor = 0;
         foreach (var d in filas)
         {
-            if (!EsFilaFisica(d.LOCALIZA,d.CONTEO1,d.CONTEO2)) { sinUbicacion++; continue; }
+            if (!EsFilaFisica(d.LOCALIZA,d.CONTEO1,d.CONTEO2)) continue;
             if (string.IsNullOrWhiteSpace(d.LOCALIZA) || !(modo == "2" ? d.CONTEO2 : d.CONTEO1).HasValue)
             { sinUbicacion++; continue; }
             audit.TryGetValue((Normalizar(d.COD_ARTICULO),Normalizar(d.LOCALIZA)),out var historial);
@@ -55,10 +57,11 @@ public partial class CrearTomaFisicaController
             var autores = historial.Select(x => Normalizar(x.USUARIO)).Where(x => x.Length > 0).ToHashSet(StringComparer.Ordinal);
             var original = Normalizar(d.COD_USUARIO);
             if (original.Length > 0) autores.Add(original);
-            var t1Conocido = original.Length > 0 || historial.Any(x => x.MODO == "1" && Normalizar(x.USUARIO).Length > 0);
+            var t1Conocido = original.Length > 0 || historial.Any(x => x.MODO == "1" &&
+                Normalizar(x.USUARIO).Length > 0 && (Normalizar(x.TIPO_OPERACION) is "" or "CONTEO"));
             // Para T2 histórico solo la auditoría permite conocer el segundo autor.
             var t2Conocido = !d.CONTEO2.HasValue || historial.Any(x => x.MODO == "2" &&
-                Normalizar(x.USUARIO).Length > 0 && Normalizar(x.TIPO_OPERACION) is "" or "CONTEO");
+                Normalizar(x.USUARIO).Length > 0 && (Normalizar(x.TIPO_OPERACION) is "" or "CONTEO"));
             bool conocido = t1Conocido && t2Conocido;
             if (!conocido) sinAutor++;
             candidatos.Add(new CandidatoReconteo(d,autores,conocido));
@@ -87,8 +90,14 @@ public partial class CrearTomaFisicaController
         var estadisticas=conteo.Where(x=>x.Key.Length>0).OrderByDescending(x=>x.Value)
             .Select(x=>new { usuario=x.Key, cantidad=x.Value, porcentaje=total==0?0m:Math.Round(100m*x.Value/total,1),
                 alerta=total>0 && 100m*x.Value/total>=40m }).ToList();
+        var clavesTareas=tareas.Select(x=>(Normalizar(x.COD_ARTICULO),Normalizar(x.LOCALIZA))).ToHashSet();
+        var sinAsignar=plan.Candidatos.Where(x=>!clavesTareas.Contains((Normalizar(x.Detalle.COD_ARTICULO),Normalizar(x.Detalle.LOCALIZA))))
+            .Select(x=>new {articulo=x.Detalle.COD_ARTICULO,localiza=x.Detalle.LOCALIZA,
+                motivo=!x.AutorCompleto?"Autor original no comprobable":
+                    !usuarios.Any(u=>seleccion.Contains(Normalizar(u.Codigo))&&!x.Autores.Contains(Normalizar(u.Codigo)))?
+                    "No hay participante distinto de los autores":"Pendiente de reparto"}).ToList();
         var resumen=await ObtenerResumenConteosAsync(toma,ct);
-        return Json(new {ok=true, estado=Normalizar(toma.ESTADO), total, plan.SinUbicacion, plan.SinAutor,
+        return Json(new {ok=true, estado=Normalizar(toma.ESTADO), total, plan.SinUbicacion, plan.SinAutor, sinAsignar,
             listo=resumen.Conteo1Completo && (! (Normalizar(toma.TIPO) is "2" or "3") || resumen.Conteo2Completo) &&
                 (!RequiereVerificacionExcel(Normalizar(toma.TIPO)) || resumen.VerificacionCargada),
             usuarios=usuarios.Select(x=>new {codigo=x.Codigo,descripcion=x.Descripcion,
@@ -157,8 +166,8 @@ public partial class CrearTomaFisicaController
                     carga[elegido.Codigo]++;
                 }
                 // No destruir reparto previo si no se pudo generar ningún trabajo nuevo.
-                if(nuevas.Count==0 && tareas.Any(x=>!x.FECHA_CONTEO.HasValue))
-                    return Conflict(new {ok=false,mensaje="No hay usuarios elegibles para las líneas pendientes. Se conservó el reparto anterior."});
+                if(nuevas.Count==0 && (sinAsignar>0 || plan.SinUbicacion>0 || tareas.Any(x=>!x.FECHA_CONTEO.HasValue)))
+                    return Conflict(new {ok=false,mensaje="No se pudo asignar ninguna línea pendiente: revise autores, localizaciones y usuarios elegibles. Se conservó el reparto anterior."});
             }
             foreach(var x in participantes) x.ACTIVO=claves.Contains(Normalizar(x.COD_USUARIO))?"S":"N";
             foreach(var u in elegidos.Where(u=>!participantes.Any(p=>Normalizar(p.COD_USUARIO)==Normalizar(u.Codigo))))

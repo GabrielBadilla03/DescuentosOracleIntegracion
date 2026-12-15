@@ -505,6 +505,11 @@
                         <button id="btnGenerarReparto" type="button" class="btn btn-danger btn-sm">Generar reparto</button>
                     </div>
                     <div id="mensajeReparto" class="mensaje" role="status"></div>
+                    <details class="mt-2"><summary>Ver líneas sin asignar</summary>
+                        <div class="table-responsive" style="max-height:40vh;overflow:auto">
+                            <table class="table table-sm"><thead><tr><th>Artículo</th><th>Localización</th><th>Motivo</th></tr></thead><tbody id="sinAsignarReparto"></tbody></table>
+                        </div>
+                    </details>
                     <details class="mt-2"><summary>Ver detalle de tareas asignadas</summary>
                         <div class="table-responsive" style="max-height:45vh;overflow:auto">
                             <table class="table table-sm"><thead><tr><th>Usuario</th><th>Localización</th><th>Artículo</th><th>Etapa</th><th>Estado</th><th>Reconteo</th></tr></thead>
@@ -614,6 +619,7 @@
             resumenAplicacion.textContent=elegidos===total?'Cantidades revisadas. Al aplicar se guardará la cantidad final en CAN_EXISTE.':
                 'Seleccione la cantidad correcta de los '+(total-elegidos)+' artículos pendientes de revisión.';
         else if(toma) resumenAplicacion.textContent=toma.motivoAplicacion??'';
+        estadoReparto();
         for(const control of porId('filasDiferencias').querySelectorAll('select, button[data-eliminar-linea]'))
             control.disabled=cargandoExcel||aplicando||eliminandoLinea||guardandoReparto||!diferenciasListas||
                 (control.hasAttribute('data-eliminar-linea')&&repartoActual?.pendientes>0);
@@ -979,7 +985,7 @@
         const secuencia=secuenciaConsulta, version=++versionReparto;
         repartoActual=null;secuenciaReparto=secuencia;cargandoReparto=true;
         estadoReparto();actualizarEstadoAplicacion();
-        porId('usuariosReparto').replaceChildren();porId('tareasReparto').replaceChildren();
+        porId('usuariosReparto').replaceChildren();porId('tareasReparto').replaceChildren();porId('sinAsignarReparto').replaceChildren();
         try{
             const r=await fetch(urlConsultarReparto+'?secuencia='+secuencia,{headers:{Accept:'application/json'},cache:'no-store'});
             const data=await leerJson(r);
@@ -997,6 +1003,10 @@
                 if(st?.alerta)td.className='text-danger fw-bold';
                 tr.insertCell().textContent=u.asignadas;tr.insertCell().textContent=u.completas;
             }
+            for(const tarea of data.sinAsignar||[]){
+                const tr=porId('sinAsignarReparto').insertRow();
+                for(const v of [tarea.articulo,tarea.localiza,tarea.motivo])tr.insertCell().textContent=v;
+            }
             for(const tarea of data.tareas||[]){
                 const tr=porId('tareasReparto').insertRow();
                 for(const v of [tarea.usuario,tarea.localiza,tarea.articulo,'T'+tarea.modo,tarea.completa?'Completado':'Pendiente',tarea.cantidad??'—'])
@@ -1004,7 +1014,7 @@
             }
             const alertas=(data.estadisticas||[]).filter(x=>x.alerta);
             const mensaje='Líneas con diferencias: '+data.total+' · Pendientes: '+data.pendientes+
-                ' · Completadas: '+data.completas+' · Sin autor comprobable: '+data.sinAutor+
+                ' · Completadas: '+data.completas+' · Sin asignar: '+(data.sinAsignar||[]).length+' · Sin autor comprobable: '+data.sinAutor+
                 ' · Sin localización/conteo físico revisable: '+data.sinUbicacion+'.'+
                 (alertas.length?' Atención: '+alertas.map(x=>x.usuario+' ('+x.porcentaje+'%)').join(', ')+
                     '. Revise si desea excluir estos usuarios antes de generar el reparto.':'')+

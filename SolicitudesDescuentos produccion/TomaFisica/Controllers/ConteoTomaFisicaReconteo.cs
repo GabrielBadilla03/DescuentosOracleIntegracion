@@ -16,7 +16,8 @@ public partial class ConteoTomaFisicaController
         var asignadas=await _context.Set<INV_TOMA_DIF_ASIG>().AsNoTracking()
             .Where(x=>x.SECUENCIA==toma.SECUENCIA && x.COD_USUARIO.Trim().ToUpper()==user)
             .OrderBy(x=>x.LOCALIZA).ThenBy(x=>x.COD_ARTICULO).ToListAsync(ct);
-        if(asignadas.Count==0)
+        if(!await _context.Set<INV_TOMA_USUARIO>().AsNoTracking().AnyAsync(x=>
+            x.SECUENCIA==toma.SECUENCIA&&x.COD_USUARIO.Trim().ToUpper()==user&&x.ACTIVO=="S",ct))
             return Forbid();
         var modo=Normalizar(toma.TIPO) is "2" or "3"?"2":"1";
         var codigos=asignadas.Select(x=>Normalizar(x.COD_ARTICULO)).ToHashSet();
