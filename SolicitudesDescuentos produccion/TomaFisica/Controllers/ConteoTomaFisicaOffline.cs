@@ -36,11 +36,13 @@ public partial class ConteoTomaFisicaController
         if (string.IsNullOrWhiteSpace(usuario))
             return Unauthorized(new { ok = false, mensaje = "Debe iniciar sesión." });
 
-        var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken);
+        var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken, permitirReconteo:true);
         if (!validacion.Ok)
             return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
 
         var toma = validacion.Toma!;
+        if (await _context.Set<INV_TOMA_DIF_ASIG>().AnyAsync(x => x.SECUENCIA == secuencia, cancellationToken))
+            return await PrepararReconteoCiegoAsync(toma, validacion.Bodega!, usuario, cancellationToken);
         var cia = Normalizar(toma.COD_CIA);
         var bodega = Normalizar(toma.COD_BODEGA);
 
@@ -156,6 +158,7 @@ GROUP BY TRIM(R.BATCH), TRIM(R.ARTICULO)";
         public string? Batch { get; set; }
         public string? TipoOperacion { get; set; }
         public string? CantidadAnterior { get; set; }
+        public string? IdAsignacion { get; set; }
         public string? CodigoBarras { get; set; }
     }
 
@@ -171,6 +174,8 @@ GROUP BY TRIM(R.BATCH), TRIM(R.ARTICULO)";
         var usuario = User.FindFirst(ClaimTypes.NameIdentifier)?.Value?.Trim();
         if (string.IsNullOrWhiteSpace(usuario) || usuario.Length > 30)
             return Unauthorized(new { ok = false, mensaje = "Inicie sesión de nuevo para sincronizar." });
+        if (operacion != null && Normalizar(operacion.TipoOperacion) == "RECONTEO")
+            return await SincronizarReconteoCiegoAsync(operacion, usuario, logger, cancellationToken);
         if (operacion != null && Normalizar(operacion.TipoOperacion) == "CODBAR")
             return await RegistrarCodigoBarrasAsync(operacion.Secuencia, operacion.Modo, operacion.CodigoArticulo, operacion.CodigoBarras, cancellationToken);
         if (operacion == null ||

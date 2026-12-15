@@ -295,6 +295,7 @@ public partial class ConteoTomaFisicaController : Controller
             detalle.FECHALOTE = batchResult.Fecha;
             await AsegurarLocalizacionAsync(toma, localizaKey, cancellationToken);
             await _context.SaveChangesAsync(cancellationToken);
+            await AuditarConteoWebAsync(secuencia, modoKey, localizaKey, articulo.CodigoNormalizado, usuario, cantidadFinal, cancellationToken);
             await transaccion.CommitAsync(cancellationToken);
 
             decimal? conteoGuardado = modoKey switch
@@ -554,7 +555,7 @@ public partial class ConteoTomaFisicaController : Controller
     }
 
     private async Task<TomaValidacionResult> ObtenerTomaValidaAsync(
-        int secuencia, string? modo, CancellationToken ct)
+        int secuencia, string? modo, CancellationToken ct, bool permitirReconteo = false)
     {
         var modoKey = NormalizarModo(modo);
         if (modoKey == null)
@@ -588,6 +589,9 @@ public partial class ConteoTomaFisicaController : Controller
             return TomaValidacionResult.Fallo("Esta toma no admite Conteo 2.");
         if (modoKey == "3")
             return TomaValidacionResult.Fallo("La verificación se carga por Excel en Crear / Aplicar toma física.");
+        if (!permitirReconteo && await _context.Set<INV_TOMA_DIF_ASIG>().AnyAsync(x =>
+                x.SECUENCIA == secuencia, ct))
+            return TomaValidacionResult.Fallo("Esta toma tiene un reparto de reconteos. Descargue sus diferencias asignadas en la aplicación.");
         return TomaValidacionResult.Exito(toma, bodega, modoKey);
     }
 

@@ -518,6 +518,10 @@ public partial class CrearTomaFisicaController : Controller
                 return BadRequest(new { ok = false, mensaje = "Complete los conteos físicos requeridos y, cuando corresponda, cargue el Excel antes de aplicar." });
             }
 
+            if (await _context.Set<INV_TOMA_DIF_ASIG>().AnyAsync(x =>
+                x.SECUENCIA == secuencia && x.FECHA_CONTEO == null, cancellationToken))
+                return Conflict(new { ok = false, mensaje = "Todavía hay reconteos asignados pendientes de sincronizar." });
+
             var errorSeleccion = await ConfirmarSeleccionesExcelAsync(toma, seleccionesExcel, cancellationToken);
             if (errorSeleccion != null)
             {

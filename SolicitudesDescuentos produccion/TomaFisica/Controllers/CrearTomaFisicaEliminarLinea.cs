@@ -49,6 +49,9 @@ public partial class CrearTomaFisicaController
             if (Normalizar(toma.ESTADO) != "L")
                 return Conflict(new { ok = false, mensaje = "Solo se pueden eliminar líneas de una toma en estado L." });
 
+            if (await _context.Set<INV_TOMA_DIF_ASIG>().AnyAsync(x =>
+                x.SECUENCIA == secuencia && x.FECHA_CONTEO == null, ct))
+                return Conflict(new { ok = false, mensaje = "Hay reconteos pendientes. Termine el reparto antes de eliminar líneas." });
             var codigo = Normalizar(codigoArticulo);
             var diferencias = await CompararExcelAsync(toma, ct);
             if (!diferencias.Any(x => x.Codigo == codigo && x.Diferente))

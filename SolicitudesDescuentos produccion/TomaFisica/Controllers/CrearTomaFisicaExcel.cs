@@ -272,6 +272,9 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
                 return BadRequest(new { ok = false, mensaje = $"Se encontraron {errores.Count} filas inválidas tras buscar artículos y códigos de barras. Se identificaron {resueltos.Count} artículos válidos ({encontradosPorBarras} por código de barras). No se guardó ninguna cantidad.",
                     detalle = string.Join(" | ",errores.Take(25)), errores });
 
+            if (await _context.Set<INV_TOMA_DIF_ASIG>().AnyAsync(x =>
+                x.SECUENCIA == secuencia && x.FECHA_CONTEO == null, cancellationToken))
+                return Conflict(new { ok = false, mensaje = "Hay reconteos pendientes. No se puede reemplazar el Excel durante el reparto." });
             var detalles = await _context.INV_DETTOMAFIs.Where(x =>
                 x.SECUENCIA == secuencia && x.COD_LOTE == LotePredeterminado).ToListAsync(cancellationToken);
             if (detalles.Any(x => x.CONTEO3.HasValue) && !reemplazar)
