@@ -33,12 +33,14 @@ function activar(nombre) {
         x.classList.toggle('activo',selected);
         x.setAttribute('aria-current',selected?'page':'false');
     });
+    // Reiniciar el desplazamiento antes de enfocar, no después. El campo
+    // activo de Android ajustará la posición cuando aparezca el teclado.
+    window.scrollTo({top:0,behavior:'instant'});
     if (nombre==='captura') {
         $('tabCapturar').click();
         if (preparada) ($('localiza').value?$('codigo'):$('localiza')).focus({preventScroll:true});
     }
     if (nombre==='consulta') $('tabConsultar').click();
-    window.scrollTo({top:0,behavior:'instant'});
 }
 async function detectarPreparaciones() {
     const rows=await DB.listarPreparaciones();

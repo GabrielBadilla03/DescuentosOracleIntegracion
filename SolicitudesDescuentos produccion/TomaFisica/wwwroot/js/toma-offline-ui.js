@@ -166,7 +166,7 @@
             mensaje('mensajeCaptura','');
             await refrescarFilas();
             estado('Modo local listo. Los datos de esta preparación se consultan sin internet.', 'ok');
-            if (!$('pasoCaptura').hidden) ($('localiza').value?$('codigo'):$('localiza')).focus();
+            if (!$('pasoCaptura').hidden) enfocarCampo($('localiza').value?'codigo':'localiza');
             if (!$('pasoConsulta').hidden) void consultarLocal();
         } catch(e) {
             estado(e.message,'error');
@@ -500,10 +500,80 @@
     function limpiarValidacionCampos() {
         for (const id of pasosCaptura) marcarCampo(id);
     }
+    // En Android focus() puede ocurrir antes de terminar la apertura del teclado
+    // o de recuperar la WebView después de escanear con la cámara. Recalcular
+    // usando el área realmente visible, descontando cabecera y menú fijos.
+    let seguimientoCampo = 0, temporizadoresVista = [], cuadroVista = 0;
+    function cancelarSeguimientoCampo() {
+        ++seguimientoCampo;
+        for (const t of temporizadoresVista) clearTimeout(t);
+        temporizadoresVista = [];
+        if (cuadroVista) cancelAnimationFrame(cuadroVista);
+        cuadroVista = 0;
+    }
+    function campoCapturaActivo(campo) {
+        return campo && document.activeElement === campo &&
+            pasosCaptura.includes(campo.id) && !$('pasoCaptura').hidden &&
+            !$('capturarContenido').hidden && !campo.disabled &&
+            campo.getClientRects().length > 0;
+    }
+    function desplazamientoCampo(rect, superior, inferior) {
+        // Mostrar la etiqueta y el campo completos si hay espacio.
+        const margen = 12;
+        const alto = inferior - superior - 2*margen;
+        if (alto <= 0) return 0;
+        if (rect.bottom <= inferior-margen && rect.top >= superior+margen) return 0;
+        if (rect.height > alto) return rect.bottom-(inferior-margen);
+        return (rect.top+rect.bottom)/2-(superior+inferior)/2;
+    }
+    function mostrarCampoActivo(campo) {
+        if (!campoCapturaActivo(campo) || escaneandoCamara || document.hidden) return;
+        const viewport = window.visualViewport;
+        let superior = viewport?.offsetTop ?? 0;
+        let inferior = superior + (viewport?.height || window.innerHeight);
+        const cabecera = document.querySelector('.handheld-header');
+        const menu = $('navegacionInferior');
+        const h = cabecera?.getBoundingClientRect();
+        const n = !menu.hidden ? menu.getBoundingClientRect() : null;
+        if (h && h.top <= superior+1 && h.bottom > superior) superior = Math.min(inferior,h.bottom);
+        if (n && n.top < inferior && n.bottom > superior) inferior = Math.max(superior,n.top);
+        const rect = campo.getBoundingClientRect();
+        const etiqueta = campo.parentElement?.querySelector('label');
+        const labelRect = etiqueta?.getBoundingClientRect();
+        const top = labelRect && rect.bottom-labelRect.top < inferior-superior-24 ? labelRect.top : rect.top;
+        const delta = desplazamientoCampo({top,bottom:rect.bottom,height:rect.bottom-top},superior,inferior);
+        if (Math.abs(delta)>1) window.scrollBy({top:delta,left:0,behavior:'instant'});
+    }
+    function seguirCampoActivo(campo) {
+        cancelarSeguimientoCampo();
+        if (!esAndroid || !campoCapturaActivo(campo)) return;
+        const turno = seguimientoCampo;
+        const ajustar = () => {
+            if (turno === seguimientoCampo) mostrarCampoActivo(campo);
+        };
+        // Primer cuadro y reintentos acotados mientras cambia el tamaño de la
+        // pantalla. No volver a enfocar ni modificar valores durante el scroll.
+        cuadroVista = requestAnimationFrame(ajustar);
+        temporizadoresVista = [80,220,450,750].map(ms=>setTimeout(ajustar,ms));
+    }
+    if (esAndroid) {
+        const reajustar = () => {
+            if (campoCapturaActivo(document.activeElement)) seguirCampoActivo(document.activeElement);
+        };
+        window.addEventListener('resize',reajustar,{passive:true});
+        window.visualViewport?.addEventListener('resize',reajustar,{passive:true});
+        // Si el operador decide mover la pantalla, no pelear con su gesto.
+        document.addEventListener('touchstart',cancelarSeguimientoCampo,{passive:true});
+        document.addEventListener('visibilitychange',()=> {
+            if (document.hidden) cancelarSeguimientoCampo();
+            else reajustar();
+        });
+    }
     function enfocarCampo(id) {
         const campo = $(id);
         campo.focus({ preventScroll: true });
-        campo.scrollIntoView({ block:'center', behavior:'auto' });
+        if (esAndroid) seguirCampoActivo(campo);
+        else campo.scrollIntoView({ block:'center', behavior:'auto' });
     }
     function validarFormatoLocalizacion(localiza) {
         if (!localiza) throw new Error('Debe escanear o digitar una localización.');
@@ -632,7 +702,7 @@
             $('metaArticuloLocal').textContent='';
             $('labelBatchLocal').textContent='Batch (opcional)';
             limpiarValidacionCampos();
-            $('codigo').focus();
+            enfocarCampo('codigo');
         } catch(e) { mensaje('mensajeCaptura',e.message,'error'); }
         finally { guardandoLocal=false; }
     }
@@ -847,6 +917,7 @@
     $('formCaptura').addEventListener('focusin', event => {
         const i = pasosCaptura.indexOf(event.target?.id);
         if (i > 0 && !validarHasta(i-1)) return;
+        if (i >= 0 && esAndroid) seguirCampoActivo(event.target);
     });
     $('localiza').addEventListener('input', event => {
         event.target.value = upper(event.target.value);
@@ -978,7 +1049,10 @@
                 } finally {
                     escaneandoCamara=false; boton.disabled=false;
                 }
-                if (valor===null) return; // cancelar no cambia ningún dato
+                if (valor===null) {
+                    if (!consulta && snapshot?.clave===clave && !$(paso).hidden) enfocarCampo(id);
+                    return; // cancelar no cambia ningún dato
+                }
                 if (snapshot?.clave!==clave || $(paso).hidden ||
                     (!consulta && (loc!==$('localiza').value || cod!==$('codigo').value))) {
                     mensaje(mensajeId,'Cambió el contexto del conteo; escanee nuevamente.','error'); return;
