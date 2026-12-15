@@ -313,6 +313,10 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
         var detalles = await _context.INV_DETTOMAFIs.AsNoTracking()
             .Where(x => x.SECUENCIA == toma.SECUENCIA && x.COD_LOTE == LotePredeterminado)
             .Select(x => new { x.COD_ARTICULO,x.LOCALIZA,x.CONTEO1,x.CONTEO2,x.CONTEO3,x.CAN_EXISTE }).ToListAsync(ct);
+        // El total final también existe en filas reservadas sin CONTEO3
+        // (tipos 1/2 o artículos ausentes del Excel).
+        var totalesFinales = detalles.GroupBy(x => Normalizar(x.COD_ARTICULO))
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.CAN_EXISTE));
         var activos = detalles.Where(x => Normalizar(x.LOCALIZA) != LotePredeterminado ||
             (usa3 && x.CONTEO3.HasValue)).ToList();
         var cargada = usa3 && activos.Any(x => Normalizar(x.LOCALIZA) == LotePredeterminado && x.CONTEO3 >= 0);
@@ -329,7 +333,7 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
                     (usa2 && (!c2.HasValue || c2 != c3))));
             catalogo.TryGetValue(g.Key,out var articulo);
             return new ComparacionExcel(g.Key,articulo?.Descripcion ?? "",articulo?.Medida ?? "",
-                c1,c2,c3,Normalizar(toma.ESTADO) == "A" ? g.Sum(x => x.CAN_EXISTE) : null,diferencia);
+                c1,c2,c3,Normalizar(toma.ESTADO) == "A" ? totalesFinales[g.Key] : null,diferencia);
         }).ToList();
     }
 
