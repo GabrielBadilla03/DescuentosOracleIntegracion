@@ -22,7 +22,7 @@ namespace TomaFisica.Data
         protected override void OnModelCreating(
             ModelBuilder modelBuilder)
         {
-            modelBuilder.HasDefaultSchema("NUEVO");
+            modelBuilder.HasDefaultSchema("TOMAFIS");
 
             modelBuilder.Entity<SEG_USUARIO>(entity =>
             {

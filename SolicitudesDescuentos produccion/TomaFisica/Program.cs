@@ -7,38 +7,25 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllersWithViews();
 
-/*
- * LANCO:
- * Solo se utiliza para autenticación/seguridad:
- * SEG_USUARIO
- * SEG_GRUPO
- * SEG_GRPUSUARIO
- */
+// Seguridad e inventario comparten la base y el esquema TOMAFIS.
+var conexionTomafis = builder.Configuration.GetConnectionString("TOMAFIS");
+if (string.IsNullOrWhiteSpace(conexionTomafis))
+    throw new InvalidOperationException("Debe configurar ConnectionStrings:TOMAFIS.");
+
 builder.Services.AddDbContext<SeguridadDbContext>(options =>
 {
-    options.UseOracle(
-        builder.Configuration.GetConnectionString("LANCO"),
-        oracleOptions =>
-        {
-            oracleOptions.UseOracleSQLCompatibility("11");
-        });
+    options.UseOracle(conexionTomafis, oracleOptions =>
+    {
+        oracleOptions.UseOracleSQLCompatibility("11");
+    });
 });
 
-/*
- * TOMAFIS:
- * Base operativa de Toma Física:
- * INV_ARTICULO
- * INV_ARTIC_CODBAR
- * y futuras tablas de Toma Física.
- */
 builder.Services.AddDbContext<TomaFisDbContext>(options =>
 {
-    options.UseOracle(
-        builder.Configuration.GetConnectionString("TOMAFIS"),
-        oracleOptions =>
-        {
-            oracleOptions.UseOracleSQLCompatibility("11");
-        });
+    options.UseOracle(conexionTomafis, oracleOptions =>
+    {
+        oracleOptions.UseOracleSQLCompatibility("11");
+    });
 });
 
 builder.Services
