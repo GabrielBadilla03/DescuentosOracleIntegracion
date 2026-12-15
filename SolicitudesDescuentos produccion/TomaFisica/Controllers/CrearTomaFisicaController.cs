@@ -426,6 +426,7 @@ public partial class CrearTomaFisicaController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> AplicarToma(
         int secuencia,
+        string? seleccionesExcel,
         CancellationToken cancellationToken)
     {
         await using var transaction =
@@ -506,6 +507,26 @@ public partial class CrearTomaFisicaController : Controller
                     mensaje =
                         "La toma no tiene registros de conteo. Debe existir al menos un detalle antes de aplicarla."
                 });
+            }
+
+            if (RequiereVerificacionExcel(Normalizar(toma.TIPO)))
+            {
+                if (!resumen.Conteo1Completo ||
+                    (Normalizar(toma.TIPO) == "3" && !resumen.Conteo2Completo) ||
+                    !resumen.VerificacionCargada)
+                {
+                    await transaction.RollbackAsync(cancellationToken);
+                    return BadRequest(new { ok = false, mensaje = "Complete los conteos físicos requeridos y cargue el Excel antes de aplicar." });
+                }
+                var errorSeleccion = await ConfirmarSeleccionesExcelAsync(toma, seleccionesExcel, cancellationToken);
+                if (errorSeleccion != null)
+                {
+                    await transaction.RollbackAsync(cancellationToken);
+                    _context.ChangeTracker.Clear();
+                    return Conflict(new { ok = false, mensaje = errorSeleccion });
+                }
+                await _context.SaveChangesAsync(cancellationToken);
+                resumen = await ObtenerResumenConteosAsync(toma, cancellationToken);
             }
 
             if (resumen.PendientesRequeridos > 0)

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Data;
 using System.IO.Compression;
+using System.Text.Json;
 using ClosedXML.Excel;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -332,6 +333,76 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
         }).ToList();
     }
 
+    public sealed class SeleccionExcelAplicacion
+    {
+        public string? Codigo { get; set; }
+        public string? Fuente { get; set; }
+        public decimal? Conteo1 { get; set; }
+        public decimal? Conteo2 { get; set; }
+        public decimal? Verificacion { get; set; }
+    }
+
+    // Solo desde AplicarToma, bajo el bloqueo de encabezado y la transacción.
+    private async Task<string?> ConfirmarSeleccionesExcelAsync(INV_TOMAFI toma, string? json, CancellationToken ct)
+    {
+        List<SeleccionExcelAplicacion>? seleccion;
+        try
+        {
+            seleccion = string.IsNullOrWhiteSpace(json) ? new List<SeleccionExcelAplicacion>() :
+                JsonSerializer.Deserialize<List<SeleccionExcelAplicacion>>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        }
+        catch (JsonException) { return "Las selecciones recibidas no son válidas. Actualice las diferencias."; }
+        if (seleccion == null || seleccion.Count > 50000) return "Lista de selecciones inválida.";
+        var porCodigo = new Dictionary<string, SeleccionExcelAplicacion>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in seleccion)
+        {
+            var codigo = Normalizar(item?.Codigo);
+            if (item == null || codigo.Length == 0 || codigo.Length > 25 ||
+                item.Fuente is not ("1" or "2" or "3") || !porCodigo.TryAdd(codigo, item))
+                return "Existe una selección inválida o duplicada. Actualice las diferencias.";
+        }
+        var filas = (await CompararExcelAsync(toma, ct)).Where(x => x.Diferente).ToList();
+        var usa2 = Normalizar(toma.TIPO) == "3";
+        if (porCodigo.Count != filas.Count)
+            return $"Debe seleccionar la cantidad correcta de los {filas.Count} artículos con diferencias. Actualice la lista.";
+        var definitivos = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        foreach (var fila in filas)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!porCodigo.TryGetValue(fila.Codigo, out var item) ||
+                item.Conteo1 != fila.Conteo1 || item.Conteo2 != fila.Conteo2 || item.Verificacion != fila.Verificacion)
+                return $"Los conteos de {fila.Codigo} cambiaron o falta su selección. Actualice las diferencias.";
+            var cantidad = item.Fuente switch
+            {
+                "1" => fila.Conteo1, "2" when usa2 => fila.Conteo2, "3" => fila.Verificacion, _ => null
+            };
+            if (!cantidad.HasValue || cantidad.Value < 0 || cantidad.Value >= 10000000000m ||
+                decimal.Round(cantidad.Value, 4) != cantidad.Value)
+                return $"La cantidad elegida de {fila.Codigo} está pendiente o supera el rango permitido.";
+            definitivos.Add(fila.Codigo, cantidad.Value);
+        }
+        if (definitivos.Count == 0) return null;
+        var reservados = (await _context.INV_DETTOMAFIs
+            .Where(x => x.SECUENCIA == toma.SECUENCIA && x.COD_LOTE == LotePredeterminado &&
+                x.LOCALIZA.Trim() == LotePredeterminado).ToListAsync(ct))
+            .GroupBy(x => Normalizar(x.COD_ARTICULO)).ToDictionary(g => g.Key, g => g.ToList());
+        if (definitivos.Keys.Any(k => reservados.TryGetValue(k, out var existentes) && existentes.Count != 1))
+            return "Hay artículos con filas reservadas duplicadas. No se aplicó la toma.";
+        foreach (var item in definitivos)
+        {
+            if (reservados.TryGetValue(item.Key, out var existentes))
+                existentes[0].CONTEO3 = item.Value;
+            else
+                _context.INV_DETTOMAFIs.Add(new INV_DETTOMAFI {
+                    SECUENCIA = toma.SECUENCIA, COD_LOTE = LotePredeterminado,
+                    COD_ARTICULO = item.Key, LOCALIZA = LotePredeterminado,
+                    CAN_EXISTE = 0, COSTO = 0, LOCAL1 = "S", REPLICA1 = "S",
+                    CONTEO3 = item.Value
+                });
+        }
+        return null;
+    }
+
     [HttpGet]
     [ResponseCache(NoStore=true, Location=ResponseCacheLocation.None)]
     public async Task<IActionResult> DiferenciasExcel(int secuencia,CancellationToken cancellationToken)
@@ -345,6 +416,7 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
             verificacionCargada = resumen.VerificacionCargada,
             requiereConteo2 = Normalizar(toma.TIPO) is "2" or "3",
             requiereVerificacion = RequiereVerificacionExcel(Normalizar(toma.TIPO)),
+            toma = CrearRespuestaConsulta(toma, validacion.Bodega!, resumen),
             filas = filas.Where(x => x.Diferente).ToList() });
     }
 
@@ -388,7 +460,11 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
         if (i>2) hoja.Range(1,1,i-1,4).SetAutoFilter();
         using var memoria = new MemoryStream();
         libro.SaveAs(memoria);
+        var nombre = (validacion.Bodega?.DES_BODEGA ?? "").Trim();
+        const string invalidos = "<>:\"/\\|?*";
+        nombre = string.Concat(nombre.Select(c => char.IsControl(c) || invalidos.Contains(c) ? '_' : c)).Trim().TrimEnd('.');
+        if (string.IsNullOrWhiteSpace(nombre)) nombre = Normalizar(toma.COD_BODEGA);
         return File(memoria.ToArray(),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            $"Toma-{secuencia}-Conteo-{modo}.xlsx");
+            nombre + ".xlsx");
     }
 }
