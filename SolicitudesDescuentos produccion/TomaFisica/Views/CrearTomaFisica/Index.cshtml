@@ -481,6 +481,7 @@
                             <option value="2">Conteo 2</option>
                             <option value="3">Verificación Excel</option>
                             <option value="4" disabled>Cantidad final (CAN_EXISTE)</option>
+                            <option value="5" disabled>Diferencias finales (toma aplicada)</option>
                         </select>
                         <button id="btnExportarExcel" type="button" class="btn btn-outline-success">Descargar Excel</button>
                     </div>
@@ -832,6 +833,7 @@
         porId('etapaExportar').querySelector('[value="2"]').disabled=!toma.requiereConteo2;
         porId('etapaExportar').querySelector('[value="3"]').disabled=!toma.requiereVerificacion || !toma.verificacionCargada;
         porId('etapaExportar').querySelector('[value="4"]').disabled=toma.estado!=='A';
+        porId('etapaExportar').querySelector('[value="5"]').disabled=toma.estado!=='A';
         if (porId('etapaExportar').selectedOptions[0]?.disabled) porId('etapaExportar').value='1';
         porId('difHead2').hidden=!toma.requiereConteo2;
         porId('difHead3').hidden=!toma.requiereVerificacion;

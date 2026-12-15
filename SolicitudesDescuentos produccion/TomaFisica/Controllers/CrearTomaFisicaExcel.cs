@@ -463,12 +463,13 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
         var toma = validacion.Toma!;
         var tipo = Normalizar(toma.TIPO);
         var modo = Normalizar(etapa);
-        if (modo is not ("1" or "2" or "3" or "4") ||
+        if (modo is not ("1" or "2" or "3" or "4" or "5") ||
             (modo == "2" && tipo is not ("2" or "3")) ||
             (modo == "3" && !RequiereVerificacionExcel(tipo)) ||
-            (modo == "4" && Normalizar(toma.ESTADO) != "A"))
+            ((modo is "4" or "5") && Normalizar(toma.ESTADO) != "A"))
             return BadRequest(new { ok = false, mensaje = "La etapa seleccionada no corresponde a esta toma." });
         var filas = await CompararExcelAsync(toma,cancellationToken);
+        if (modo == "5") return await ExportarDiferenciasFinalesAsync(toma, filas, cancellationToken);
         using var libro = new XLWorkbook();
         var hoja = libro.Worksheets.Add("Inventario");
         hoja.Cell(1,1).Value="CODIGO"; hoja.Cell(1,2).Value="DESCRIPCION";

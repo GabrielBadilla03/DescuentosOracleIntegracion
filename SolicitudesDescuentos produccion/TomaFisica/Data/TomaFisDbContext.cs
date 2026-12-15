@@ -38,6 +38,42 @@ namespace TomaFisica.Data
         {
             modelBuilder.HasDefaultSchema("TOMAFIS");
 
+            modelBuilder.Entity<INV_TOMA_USUARIO>(e =>
+            {
+                e.ToTable("INV_TOMA_USUARIO");
+                e.HasKey(x => new { x.SECUENCIA, x.COD_USUARIO });
+                e.Property(x => x.COD_USUARIO).HasMaxLength(30).IsUnicode(false);
+                e.Property(x => x.ACTIVO).HasMaxLength(1).IsUnicode(false);
+            });
+            modelBuilder.Entity<INV_TOMA_DIF_ASIG>(e =>
+            {
+                e.ToTable("INV_TOMA_DIF_ASIG");
+                e.HasKey(x => x.ID_ASIGNACION);
+                e.Property(x => x.ID_ASIGNACION).HasMaxLength(36).IsUnicode(false).ValueGeneratedNever();
+                e.Property(x => x.COD_LOTE).HasMaxLength(15).IsUnicode(false);
+                e.Property(x => x.COD_ARTICULO).HasMaxLength(25).IsUnicode(false);
+                e.Property(x => x.LOCALIZA).HasMaxLength(15).IsUnicode(false);
+                e.Property(x => x.COD_USUARIO).HasMaxLength(30).IsUnicode(false);
+                e.Property(x => x.USUARIO_ORIGINAL).HasMaxLength(30).IsUnicode(false);
+                e.Property(x => x.MODO).HasMaxLength(1).IsUnicode(false);
+                e.Property(x => x.ID_OPERACION).HasMaxLength(36).IsUnicode(false);
+                e.Property(x => x.T1_ORIGINAL).HasPrecision(14,4);
+                e.Property(x => x.T2_ORIGINAL).HasPrecision(14,4);
+                e.Property(x => x.T3_ORIGINAL).HasPrecision(14,4);
+                e.Property(x => x.CANTIDAD).HasPrecision(14,4);
+                e.Property(x => x.FECHA_ASIG).HasColumnType("DATE");
+                e.Property(x => x.FECHA_CONTEO).HasColumnType("DATE");
+            });
+            modelBuilder.Entity<AutorConteoAuditado>(e =>
+            {
+                e.HasNoKey().ToView("INV_OFFLINE_SYNC");
+                e.Property(x => x.USUARIO).HasMaxLength(80).IsUnicode(false);
+                e.Property(x => x.MODO).HasMaxLength(1).IsUnicode(false);
+                e.Property(x => x.LOCALIZA).HasMaxLength(15).IsUnicode(false);
+                e.Property(x => x.COD_ARTICULO).HasMaxLength(25).IsUnicode(false);
+                e.Property(x => x.TIPO_OPERACION).HasMaxLength(12).IsUnicode(false);
+            });
+
             modelBuilder.Entity<AUD_INV_ARTICULO>(entity =>
             {
                 entity.HasKey(e => e.ID_AUDITORIA);
