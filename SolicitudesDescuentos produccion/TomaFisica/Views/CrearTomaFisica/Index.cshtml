@@ -480,6 +480,7 @@
                             <option value="1">Conteo 1</option>
                             <option value="2">Conteo 2</option>
                             <option value="3">Verificación Excel</option>
+                            <option value="4" disabled>Cantidad final (CAN_EXISTE)</option>
                         </select>
                         <button id="btnExportarExcel" type="button" class="btn btn-outline-success">Descargar Excel</button>
                     </div>
@@ -492,13 +493,13 @@
                     </div>
                     <div class="small text-muted mt-1">Totales por artículo de todas las localizaciones. Solo se muestran diferencias y cantidades pendientes; un cero real no equivale a pendiente.</div>
                     <div id="instruccionesSeleccion" class="alert alert-info py-2 mt-2 mb-2 d-none-forzada">
-                        Elija la cantidad correcta de cada artículo. Se guardará definitivamente en Conteo 3 al aplicar la toma. Las selecciones no se guardan si abandona la pantalla antes de aplicar.
+                        Elija la cantidad correcta de cada artículo. Se guardará definitivamente en CAN_EXISTE al aplicar la toma, sin modificar los conteos originales. Las selecciones no se guardan si abandona la pantalla antes de aplicar.
                         <div id="avanceSeleccion" class="fw-bold mt-1" aria-live="polite"></div>
                     </div>
                     <div id="mensajeDiferencias" class="mensaje" role="status"></div>
                     <div class="table-responsive mt-2" style="max-height:65vh;overflow:auto">
                         <table class="table table-sm table-striped align-middle mb-0">
-                            <thead class="table-light"><tr><th>Código</th><th>Descripción</th><th>Unidad</th><th class="text-end">Conteo 1</th><th id="difHead2" class="text-end">Conteo 2</th><th id="difHead3" class="text-end">Verificación</th><th id="difHeadSeleccion" hidden>Cantidad correcta</th><th id="difHeadFinal" class="text-end" hidden>Conteo 3 final</th></tr></thead>
+                            <thead class="table-light"><tr><th>Código</th><th>Descripción</th><th>Unidad</th><th class="text-end">Conteo 1</th><th id="difHead2" class="text-end">Conteo 2</th><th id="difHead3" class="text-end">Verificación</th><th id="difHeadSeleccion" hidden>Cantidad correcta</th><th id="difHeadFinal" class="text-end" hidden>Cantidad final</th></tr></thead>
                             <tbody id="filasDiferencias"></tbody>
                         </table>
                     </div>
@@ -563,8 +564,8 @@
     let diferenciasListas = false, filasActuales = [];
     const selecciones = new Map();
     function puedeSeleccionar() {
-        return ultimaToma?.estado === 'L' && ultimaToma?.requiereVerificacion === true &&
-            ultimaToma?.verificacionCargada === true;
+        return ultimaToma?.estado === 'L' &&
+            (ultimaToma?.requiereVerificacion ? ultimaToma.verificacionCargada === true : ultimaToma?.requiereConteo2 === true);
     }
     function firmaFila(fila) {
         return JSON.stringify([fila.conteo1 ?? null,fila.conteo2 ?? null,fila.verificacion ?? null]);
@@ -576,9 +577,10 @@
         porId('instruccionesSeleccion').classList.toggle('d-none-forzada',!seleccionar);
         porId('avanceSeleccion').textContent=diferenciasListas?elegidos+' / '+total+' diferencias seleccionadas':'Consultando diferencias…';
         btnAplicarToma.disabled=!secuenciaConsulta || cargandoExcel || aplicando ||
-            (toma?.requiereVerificacion ? !(seleccionar && diferenciasListas && fisicosListos && elegidos===total) : toma?.puedeAplicar!==true);
+            ((toma?.requiereVerificacion || toma?.requiereConteo2) ?
+                !(seleccionar && diferenciasListas && fisicosListos && elegidos===total) : toma?.puedeAplicar!==true);
         if(seleccionar && diferenciasListas && fisicosListos)
-            resumenAplicacion.textContent=elegidos===total?'Cantidades revisadas. Al aplicar se guardará Conteo 3 definitivo.':
+            resumenAplicacion.textContent=elegidos===total?'Cantidades revisadas. Al aplicar se guardará la cantidad final en CAN_EXISTE.':
                 'Seleccione la cantidad correcta de los '+(total-elegidos)+' artículos pendientes de revisión.';
         else if(toma) resumenAplicacion.textContent=toma.motivoAplicacion??'';
         for(const select of porId('filasDiferencias').querySelectorAll('select')) select.disabled=cargandoExcel||aplicando;
@@ -827,12 +829,13 @@
         actualizarBotonVerificacion();
         porId('etapaExportar').querySelector('[value="2"]').disabled=!toma.requiereConteo2;
         porId('etapaExportar').querySelector('[value="3"]').disabled=!toma.requiereVerificacion || !toma.verificacionCargada;
+        porId('etapaExportar').querySelector('[value="4"]').disabled=toma.estado!=='A';
         if (porId('etapaExportar').selectedOptions[0]?.disabled) porId('etapaExportar').value='1';
         porId('difHead2').hidden=!toma.requiereConteo2;
         porId('difHead3').hidden=!toma.requiereVerificacion;
-        porId('difHead3').textContent=toma.estado==='A'?'Conteo 3 definitivo':'Verificación';
+        porId('difHead3').textContent='Verificación (Conteo 3)';
         porId('difHeadSeleccion').hidden=!puedeSeleccionar();
-        porId('difHeadFinal').hidden=!puedeSeleccionar();
+        porId('difHeadFinal').hidden=!puedeSeleccionar() && toma.estado!=='A';
         if(recargarDiferencias) void cargarDiferencias();
 
         document.getElementById('detSecuencia').textContent = toma.secuencia ?? '';
@@ -969,6 +972,7 @@
                         ['2','Conteo 2',fila.conteo2],['3','Verificación',fila.verificacion]];
                     for(const [valor,label,cantidad] of opciones) {
                         if(valor==='2'&&!data.requiereConteo2) continue;
+                        if(valor==='3'&&!data.requiereVerificacion) continue;
                         if(valor&&cantidad==null) continue;
                         const op=document.createElement('option');op.value=valor;op.textContent=valor?label+' — '+cantidad:label;
                         select.append(op);
@@ -986,6 +990,10 @@
                     };
                     select.addEventListener('change',()=>{pintar();actualizarEstadoAplicacion();});
                     pintar();td.append(select);tr.append(td,final);
+                } else if(ultimaToma?.estado==='A') {
+                    const final=document.createElement('td');final.className='text-end fw-bold text-success';
+                    final.textContent=fila.cantidadFinal==null?'—':String(fila.cantidadFinal);
+                    tr.append(final);
                 }
                 fragmento.append(tr);
             }
@@ -1072,10 +1080,10 @@
     async function aplicarToma() {
         if (!secuenciaConsulta || btnAplicarToma.disabled || cargandoExcel || aplicando) return;
 
-        const esExcel=ultimaToma?.requiereVerificacion===true;
-        const decisiones=esExcel?Array.from(selecciones.values()).map(({firma,...x})=>x):[];
+        const requiereRevision=ultimaToma?.requiereVerificacion===true || ultimaToma?.requiereConteo2===true;
+        const decisiones=requiereRevision?Array.from(selecciones.values()).map(({firma,...x})=>x):[];
         if (!window.confirm(
-            `¿Aplicar la toma física ${secuenciaConsulta}? ${esExcel?'Se guardarán '+decisiones.length+' selecciones definitivas en Conteo 3. ':''}Después quedará en estado A - Aplicada.`)) {
+            `¿Aplicar la toma física ${secuenciaConsulta}? Se guardarán las cantidades definitivas en CAN_EXISTE (incluidas las de los artículos sin diferencias). Después quedará en estado A - Aplicada.`)) {
             return;
         }
 
@@ -1115,7 +1123,7 @@
         }
         catch (error) {
             mostrarMensaje(mensajeAplicar, error?.message ?? 'No fue posible aplicar la toma.', 'error');
-            if(esExcel) void cargarDiferencias();
+            if(requiereRevision) void cargarDiferencias();
         }
         finally {
             aplicando=false;

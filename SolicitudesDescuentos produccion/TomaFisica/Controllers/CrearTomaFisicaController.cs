@@ -509,39 +509,25 @@ public partial class CrearTomaFisicaController : Controller
                 });
             }
 
-            if (RequiereVerificacionExcel(Normalizar(toma.TIPO)))
-            {
-                if (!resumen.Conteo1Completo ||
-                    (Normalizar(toma.TIPO) == "3" && !resumen.Conteo2Completo) ||
-                    !resumen.VerificacionCargada)
-                {
-                    await transaction.RollbackAsync(cancellationToken);
-                    return BadRequest(new { ok = false, mensaje = "Complete los conteos físicos requeridos y cargue el Excel antes de aplicar." });
-                }
-                var errorSeleccion = await ConfirmarSeleccionesExcelAsync(toma, seleccionesExcel, cancellationToken);
-                if (errorSeleccion != null)
-                {
-                    await transaction.RollbackAsync(cancellationToken);
-                    _context.ChangeTracker.Clear();
-                    return Conflict(new { ok = false, mensaje = errorSeleccion });
-                }
-                await _context.SaveChangesAsync(cancellationToken);
-                resumen = await ObtenerResumenConteosAsync(toma, cancellationToken);
-            }
-
-            if (resumen.PendientesRequeridos > 0)
+            var tipo = Normalizar(toma.TIPO);
+            if (!resumen.Conteo1Completo ||
+                ((tipo is "2" or "3") && !resumen.Conteo2Completo) ||
+                (RequiereVerificacionExcel(tipo) && !resumen.VerificacionCargada))
             {
                 await transaction.RollbackAsync(cancellationToken);
-
-                return BadRequest(new
-                {
-                    ok = false,
-                    mensaje =
-                        $"La toma tiene {resumen.PasosCompletados}/{resumen.PasosRequeridos} conteos requeridos completos. " +
-                        $"Faltan {resumen.PendientesRequeridos} etapa(s) antes de aplicarla."
-                });
+                return BadRequest(new { ok = false, mensaje = "Complete los conteos físicos requeridos y, cuando corresponda, cargue el Excel antes de aplicar." });
             }
 
+            var errorSeleccion = await ConfirmarSeleccionesExcelAsync(toma, seleccionesExcel, cancellationToken);
+            if (errorSeleccion != null)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                _context.ChangeTracker.Clear();
+                return Conflict(new { ok = false, mensaje = errorSeleccion });
+            }
+
+            // CAN_EXISTE y el cambio de estado se guardan en la misma transacción.
+            // CONTEO1/2/3 nunca se modifican en esta operación.
             toma.ESTADO = "A";
             toma.FEC_APLICA = DateTime.Now;
 
@@ -684,7 +670,9 @@ public partial class CrearTomaFisicaController : Controller
         var completos3 = articulos.Count(x => verificados.Contains(x));
         var conteo1Completo = total > 0 && completos1 == total;
         var conteo2Completo = total > 0 && completos2 == total;
-        var conteo3Completo = usaExcel && articulos.Count > 0 && articulos.IsSubsetOf(verificados);
+        // La etapa Excel está cargada aunque falten artículos: esas ausencias
+        // se revisan explícitamente antes de aplicar, sin inventar CONTEO3.
+        var conteo3Completo = usaExcel && verificados.Count > 0;
         var tipoSoportado = tipo is "P" or "1" or "2" or "3" or "4";
         var pasosRequeridos = tipo switch { "P" or "1" => 1, "2" or "4" => 2, "3" => 3, _ => 0 };
         var pasosCompletados = (conteo1Completo ? 1 : 0)
@@ -744,7 +732,7 @@ public partial class CrearTomaFisicaController : Controller
         else
             motivoAplicacion =
                 $"Requerido: {resumen.PasosCompletados}/{resumen.PasosRequeridos} completados. " +
-                "La toma se puede aplicar.";
+                "Revise las diferencias y aplique la toma para guardar la cantidad final.";
 
         return new
         {
