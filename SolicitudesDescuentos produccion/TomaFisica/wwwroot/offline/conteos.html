@@ -5,10 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#b8202b">
 <title>Toma Física · Handheld</title>
-<link rel="stylesheet" href="conteos.css?v=foco-12">
+<link rel="stylesheet" href="conteos.css?v=diferencias-13">
 <style>
 /* Estilo mínimo de navegación incluido aquí para evitar botones nativos durante caché vieja. */
 [hidden] { display: none !important; }
+  .apk-android .toma-ventanas, .apk-android #panelRespaldos { display:none !important; }
 #navegacionInferior { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px;
   width: 100%; background: #fff; padding: 8px max(8px, calc((100vw - 560px) / 2)) calc(8px + env(safe-area-inset-bottom));
@@ -208,6 +209,7 @@
             <button id="btnLimpiarLocal" type="button" class="btn-limpiar-web">Limpiar</button>
             <select id="consultaEstado" class="form-select estado-filtro" aria-label="Filtrar estado">
               <option value="">Todos los estados</option>
+              <option value="diferencias">Diferencias de conteos</option>
               <option value="pendiente">Pendientes</option><option value="incierto">Inciertos</option>
               <option value="error">Errores</option><option value="conflicto">Conflictos</option>
               <option value="sincronizado">Sincronizados</option>
@@ -227,11 +229,11 @@
     <h2>5. Sincronizar conteos y códigos de barras</h2>
     <p id="resumenCodigosSync" class="nota"></p>
     <div id="resumen" class="resumen"></div>
-    <p class="nota">Necesita internet para enviar. Primero se registran códigos nuevos y luego conteos. IIS no sobrescribe registros existentes.</p>
+    <p class="nota">Necesita internet para enviar. Primero se registran códigos nuevos y luego conteos. Los conteos nuevos no sobrescriben registros existentes. Las correcciones de diferencias actualizan solo la cantidad física.</p>
     <button type="button" id="sincronizarIis" class="boton principal ancho">Sincronizar con IIS</button>
     <button type="button" id="irLoginSync" class="boton secundario ancho">Iniciar sesión / reconectar</button>
     <p id="mensajeSync" class="mensaje" role="status"></p>
-    <details class="opciones-avanzadas">
+    <details class="opciones-avanzadas" id="panelRespaldos">
       <summary>Respaldo y transferencia por archivos</summary>
       <div class="acciones-cabecera">
         <button type="button" id="exportar" class="boton secundario ancho">Exportar respaldo de seguridad</button>
@@ -256,9 +258,9 @@
   <button type="button" data-ir="consulta">Consulta</button>
   <button type="button" data-ir="sync">Enviar</button>
 </nav>
-<script src="../js/toma-offline-db.js?v=foco-12" defer></script>
-<script src="../js/toma-offline-ui.js?v=foco-12" defer></script>
-<script src="../js/toma-local-api.js?v=foco-12" defer></script>
-<script src="../js/toma-local-pasos.js?v=foco-12" defer></script>
+<script src="../js/toma-offline-db.js?v=diferencias-13" defer></script>
+<script src="../js/toma-offline-ui.js?v=diferencias-13" defer></script>
+<script src="../js/toma-local-api.js?v=diferencias-13" defer></script>
+<script src="../js/toma-local-pasos.js?v=diferencias-13" defer></script>
 </body>
 </html>

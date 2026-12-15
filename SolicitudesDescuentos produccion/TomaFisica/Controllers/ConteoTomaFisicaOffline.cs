@@ -82,7 +82,7 @@ public partial class ConteoTomaFisicaController
         var detalleDb = await _context.INV_DETTOMAFIs.AsNoTracking()
             .Where(x => x.SECUENCIA == secuencia && x.COD_LOTE == LotePredeterminado &&
                 x.LOCALIZA != null &&
-                (x.CONTEO1.HasValue || x.CONTEO2.HasValue ||
+                (x.CONTEO1.HasValue || x.CONTEO2.HasValue || x.CONTEO3.HasValue ||
                     (x.LOCALIZA.Trim() != "001" && x.LOCALIZA.Trim() != "999")))
             .Select(x => new { x.LOCALIZA, x.COD_ARTICULO, x.CONTEO1, x.CONTEO2, x.CONTEO3,
                 x.ORIGEN, x.BATCH, x.FECHALOTE }).ToListAsync(cancellationToken);
@@ -136,6 +136,7 @@ GROUP BY TRIM(R.BATCH), TRIM(R.ARTICULO)";
             sucursal = ObtenerCodSucursal(),
             secuencia,
             modo = validacion.Modo,
+            tipoToma = Normalizar(toma.TIPO),
             bodega,
             descripcionBodega = (validacion.Bodega?.DES_BODEGA ?? "").Trim(),
             delimitador,
@@ -154,6 +155,7 @@ GROUP BY TRIM(R.BATCH), TRIM(R.ARTICULO)";
         public string? Origen { get; set; }
         public string? Batch { get; set; }
         public string? TipoOperacion { get; set; }
+        public string? CantidadAnterior { get; set; }
         public string? CodigoBarras { get; set; }
     }
 
@@ -176,12 +178,26 @@ GROUP BY TRIM(R.BATCH), TRIM(R.ARTICULO)";
             operacion.Secuencia <= 0 || NormalizarModo(operacion.Modo) == null)
             return BadRequest(new { ok = false, mensaje = "Operación de conteo inválida." });
 
+        var tipoOperacion = Normalizar(operacion.TipoOperacion);
+        var correccion = tipoOperacion == "CORRECCION";
+        if (tipoOperacion.Length > 0 && tipoOperacion != "CONTEO" && !correccion)
+            return BadRequest(new { ok = false, mensaje = "Tipo de operación inválido." });
+        decimal? cantidadAnterior = null;
+        if (correccion)
+        {
+            if (!TryParseCantidad(operacion.CantidadAnterior, out var anteriorCantidad) ||
+                anteriorCantidad < 0 || anteriorCantidad >= 10000000000m ||
+                decimal.Round(anteriorCantidad, 4) != anteriorCantidad)
+                return BadRequest(new { ok = false, mensaje = "Cantidad anterior inválida. Descargue nuevamente la toma." });
+            cantidadAnterior = anteriorCantidad;
+        }
         var id = guid.ToString("D");
         var modo = NormalizarModo(operacion.Modo)!;
         var localiza = Normalizar(operacion.Localiza);
         var codigo = Normalizar(operacion.CodigoArticulo);
         var batch = Normalizar(operacion.Batch);
         var origenTexto = (operacion.Origen ?? "").Trim();
+        if (correccion) { origenTexto = ""; batch = ""; }
         if (localiza.Length == 0 || localiza.Length > 15 ||
             codigo.Length == 0 || codigo.Length > 25 || batch.Length > 30)
             return BadRequest(new { ok = false, mensaje = "Localización, artículo o batch inválidos." });
@@ -223,7 +239,7 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
                 anterior.BindByName = true;
                 anterior.Transaction = (OracleTransaction)transaccion.GetDbTransaction();
                 anterior.CommandText = @"SELECT USUARIO, COD_CIA, COD_SUCURSAL, SECUENCIA,
-    MODO, LOCALIZA, COD_ARTICULO, CANTIDAD, ORIGEN, BATCH
+    MODO, LOCALIZA, COD_ARTICULO, CANTIDAD, ORIGEN, BATCH, NVL(TIPO_OPERACION,'CONTEO'), CANTIDAD_ANTERIOR
 FROM TOMAFIS.INV_OFFLINE_SYNC
 WHERE ID_OPERACION = :id";
                 anterior.Parameters.Add("id", OracleDbType.Varchar2).Value = id;
@@ -240,7 +256,9 @@ WHERE ID_OPERACION = :id";
                         Normalizar(lector.GetString(6)) == codigo &&
                         lector.GetDecimal(7) == cantidad &&
                         (lector.IsDBNull(8) ? "" : Convert.ToString(lector.GetValue(8), CultureInfo.InvariantCulture)) == origenTexto &&
-                        Normalizar(lector.IsDBNull(9) ? "" : lector.GetString(9)) == batch;
+                        Normalizar(lector.IsDBNull(9) ? "" : lector.GetString(9)) == batch &&
+                        Normalizar(lector.GetString(10)) == (correccion ? "CORRECCION" : "CONTEO") &&
+                        (lector.IsDBNull(11) ? (decimal?)null : lector.GetDecimal(11)) == cantidadAnterior;
                     if (!mismo)
                         return Conflict(new { ok = false, mensaje = "El identificador de operación ya pertenece a otro conteo." });
                     return Json(new { ok = true, repetido = true, mensaje = "Conteo ya sincronizado anteriormente." });
@@ -277,6 +295,22 @@ WHERE ID_OPERACION = :id";
             var actual = modo switch {
                 "1" => detalle?.CONTEO1, "2" => detalle?.CONTEO2, _ => detalle?.CONTEO3
             };
+            if (correccion)
+            {
+                var modoEditable = tipoToma is "2" or "3" ? "2" :
+                    tipoToma is "P" or "1" or "4" ? "1" : "";
+                if (modo != modoEditable || detalle == null || !actual.HasValue)
+                    return Conflict(new { ok = false, mensaje = "Solo se puede corregir el último conteo físico existente de esta toma." });
+                if (actual != cantidadAnterior)
+                    return Conflict(new { ok = false, mensaje = "Otro usuario modificó la cantidad. Descargue nuevamente la toma.", cantidadRegistrada = actual });
+                if (!await ArticuloConDiferenciaAsync(operacion.Secuencia, tipoToma, codigo, cancellationToken))
+                    return Conflict(new { ok = false, mensaje = "El artículo ya no presenta diferencias. Descargue nuevamente la toma." });
+                // Modificar exclusivamente la cantidad. No tocar autor, Excel, origen, batch ni existencia.
+                if (modo == "1") detalle.CONTEO1 = cantidad;
+                else detalle.CONTEO2 = cantidad;
+            }
+            else
+            {
             if (actual.HasValue)
                 return Conflict(new { ok = false, codigo = "CONTEO_EXISTENTE", cantidadRegistrada = actual,
                     mensaje = $"Ya existe un conteo confirmado ({actual.Value.ToString(CultureInfo.InvariantCulture)}) para esta toma, localización, artículo y etapa. Se conserva el primero." });
@@ -312,6 +346,7 @@ WHERE ID_OPERACION = :id";
             detalle.BATCH = batchRes.Batch;
             detalle.FECHALOTE = batchRes.Fecha;
             await AsegurarLocalizacionAsync(validacion.Toma!, localiza, cancellationToken);
+            }
             await _context.SaveChangesAsync(cancellationToken);
 
             await using (var auditoria = (OracleCommand)_context.Database.GetDbConnection().CreateCommand())
@@ -320,9 +355,9 @@ WHERE ID_OPERACION = :id";
                 auditoria.Transaction = (OracleTransaction)transaccion.GetDbTransaction();
                 auditoria.CommandText = @"INSERT INTO TOMAFIS.INV_OFFLINE_SYNC
 (ID_OPERACION, USUARIO, COD_CIA, COD_SUCURSAL, SECUENCIA, MODO,
- LOCALIZA, COD_ARTICULO, CANTIDAD, ORIGEN, BATCH, FECHA_ENVIO)
+ LOCALIZA, COD_ARTICULO, CANTIDAD, ORIGEN, BATCH, FECHA_ENVIO, TIPO_OPERACION, CANTIDAD_ANTERIOR)
 VALUES (:id, :usuario, :cia, :sucursal, :secuencia, :modo,
- :localiza, :articulo, :cantidad, :origen, :batch, SYSDATE)";
+ :localiza, :articulo, :cantidad, :origen, :batch, SYSDATE, :tipoOperacion, :cantidadAnterior)";
                 auditoria.Parameters.Add("id", OracleDbType.Varchar2).Value = id;
                 auditoria.Parameters.Add("usuario", OracleDbType.Varchar2).Value = usuario;
                 auditoria.Parameters.Add("cia", OracleDbType.Varchar2).Value = cia;
@@ -338,10 +373,12 @@ VALUES (:id, :usuario, :cia, :sucursal, :secuencia, :modo,
                     origenTexto.Length > 0 ? (object)byte.Parse(origenTexto, CultureInfo.InvariantCulture) : DBNull.Value;
                 auditoria.Parameters.Add("batch", OracleDbType.Varchar2).Value =
                     batch.Length > 0 ? (object)batch : DBNull.Value;
+                auditoria.Parameters.Add("tipoOperacion", OracleDbType.Varchar2).Value = correccion ? "CORRECCION" : "CONTEO";
+                auditoria.Parameters.Add("cantidadAnterior", OracleDbType.Decimal).Value = cantidadAnterior.HasValue ? (object)cantidadAnterior.Value : DBNull.Value;
                 await auditoria.ExecuteNonQueryAsync(cancellationToken);
             }
             await transaccion.CommitAsync(cancellationToken);
-            return Json(new { ok = true, repetido = false, mensaje = "Conteo sincronizado correctamente.",
+            return Json(new { ok = true, repetido = false, mensaje = correccion ? "Corrección sincronizada correctamente." : "Conteo sincronizado correctamente.",
                 secuencia = operacion.Secuencia, modo, localiza, codigoArticulo = codigo, cantidad,
                 batch = detalle.BATCH, fechaLote = detalle.FECHALOTE });
         }

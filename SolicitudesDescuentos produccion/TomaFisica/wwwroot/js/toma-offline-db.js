@@ -63,8 +63,16 @@
             throw new Error('El paquete recibido del servidor está incompleto. No se guardó.');
         const db = await abrir();
         const dato = {...s, clave:clave(s)};
-        const tx = db.transaction('preparaciones', 'readwrite');
+        const tx = db.transaction(['preparaciones','conteos'], 'readwrite');
         const done = terminado(tx);
+        const store = tx.objectStore('conteos');
+        const anteriores = await request(store.index('por_preparacion').getAll(dato.clave));
+        // Nunca sustituir la referencia de una corrección que puede estar en vuelo.
+        if (anteriores.some(x=>x.tipoOperacion==='CORRECCION' && ['pendiente','error','incierto'].includes(x.estado))) {
+            tx.abort(); await done.catch(()=>{});
+            throw new Error('Sincronice las correcciones pendientes antes de descargar nuevamente esta toma.');
+        }
+        for(const r of anteriores) if(r.estado==='sincronizado'||(r.tipoOperacion==='CORRECCION'&&r.estado==='conflicto')) store.delete(r.idOperacion);
         tx.objectStore('preparaciones').put(dato);
         await done; // Confirmación duradera ANTES de permitir trabajar sin conexión.
         return dato.clave;
@@ -119,6 +127,33 @@
         await done;
         return row;
     }
+    async function guardarCorreccion(k, datos) {
+        const db=await abrir(), tx=db.transaction(['preparaciones','conteos'],'readwrite'), done=terminado(tx);
+        const store=tx.objectStore('conteos');
+        try {
+            const prep=await request(tx.objectStore('preparaciones').get(k));
+            const modo=['2','3'].includes(String(prep?.tipoToma))?'2':['P','1','4'].includes(String(prep?.tipoToma))?'1':'';
+            if(!prep||!modo||String(datos.modo)!==modo) throw new Error('Descargue nuevamente la toma.');
+            const normal=filaKey(k,datos.localiza,datos.codigoArticulo);
+            const original=await request(store.index('por_fila').get(normal));
+            if(original && original.estado!=='sincronizado') throw new Error('Hay un conteo local sin confirmar. Sincronícelo primero.');
+            const ref=prep.detalles.find(x=>filaKey(k,x.localiza,x.articulo)===normal);
+            const anterior=ref?.['conteo'+modo];
+            if(anterior==null) throw new Error('No existe un conteo físico confirmado para corregir.');
+            if(!/^[0-9]{1,10}(?:\.[0-9]{1,4})?$/.test(String(datos.cantidad))||Number(datos.cantidad)>=10000000000)
+                throw new Error('Cantidad inválida.');
+            const key=normal+'|CORRECCION';
+            const previo=await request(store.index('por_fila').get(key));
+            if(previo && !['pendiente','error','sincronizado'].includes(previo.estado))
+                throw new Error('Corrección sin resolver. Sincronice o descargue nuevamente la toma.');
+            if(previo?.estado==='sincronizado') store.delete(previo.idOperacion);
+            const row={...datos,modo,secuencia:prep.secuencia,clave:k,claveFila:key,
+                tipoOperacion:'CORRECCION',cantidadAnterior:String(anterior),origen:'',batch:'',
+                idOperacion:previo&&previo.estado!=='sincronizado'?previo.idOperacion:nuevoId(),
+                estado:'pendiente',guardadoEn:new Date().toISOString(),ultimoError:''};
+            store.put(row); await done; return row;
+        }catch(e){try{tx.abort()}catch{} await done.catch(()=>{}); throw e;}
+    }
     async function marcarParaEnvio(k, ids) {
         const db = await abrir();
         const tx = db.transaction('conteos','readwrite');
@@ -160,14 +195,24 @@
     }
     async function actualizarEstado(id,estado,mensaje) {
         const db = await abrir();
-        const tx = db.transaction('conteos','readwrite');
+        const tx = db.transaction(['conteos','preparaciones'],'readwrite');
         const done = terminado(tx);
         const store = tx.objectStore('conteos');
         const r = await request(store.get(id));
         if (r) {
             r.estado = estado;
             r.ultimoError = mensaje || '';
-            if (estado === 'sincronizado') r.sincronizadoEn = new Date().toISOString();
+            if (estado === 'sincronizado') {
+                r.sincronizadoEn = new Date().toISOString();
+                if(r.tipoOperacion==='CORRECCION') {
+                    const ps=tx.objectStore('preparaciones'), prep=await request(ps.get(r.clave));
+                    const ref=prep?.detalles.find(x=>filaKey(r.clave,x.localiza,x.articulo)===filaKey(r.clave,r.localiza,r.codigoArticulo));
+                    if(ref) {
+                        ref['conteo'+r.modo]=r.cantidad;
+                        ps.put(prep);
+                    }
+                }
+            }
             store.put(r);
         }
         await done;
@@ -178,7 +223,7 @@
         const done = terminado(tx);
         const store = tx.objectStore('conteos');
         const row = await request(store.get(id));
-        if (row && row.estado !== 'sincronizado') store.delete(id);
+        if (row && row.estado !== 'sincronizado' && row.estado !== 'incierto') store.delete(id);
         await done;
     }
     async function restaurarRespaldo(paquete) {
@@ -340,6 +385,6 @@
     window.TomaOfflineDB = {
         listarCodigosPendientes, guardarCodigoPendiente, eliminarCodigoPendiente, estadoCodigoPendiente, listarCodigosIdentidad,
         abrir, clave, guardarPreparacion, listarPreparaciones, obtenerPreparacion,
-        listarConteos, guardarConteo, marcarParaEnvio, tomarParaEnvio, actualizarEstado, eliminarConteo, restaurarRespaldo, aplicarResultado
+        listarConteos, guardarConteo, guardarCorreccion, marcarParaEnvio, tomarParaEnvio, actualizarEstado, eliminarConteo, restaurarRespaldo, aplicarResultado
     };
 })();

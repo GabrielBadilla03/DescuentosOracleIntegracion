@@ -4,6 +4,7 @@
     const $ = id => document.getElementById(id);
     const DB = window.TomaOfflineDB;
     const esAndroid = location.origin === 'https://appassets.androidplatform.net' && !!window.TomaAndroid;
+    if(esAndroid) document.documentElement.classList.add('apk-android');
     const esLocal = esAndroid || ['localhost','127.0.0.1','[::1]'].includes(location.hostname);
     // La captura en la web remota queda prohibida; la única UI de conteos es localhost.
     if (!esLocal) {
@@ -349,6 +350,82 @@
         item.append(cabecera,descripcion,conteos,extra,estado);
         return item;
     }
+    // Comparación por artículo, no por fila de ubicación. Usar enteros de
+    // cuatro decimales para evitar diferencias de coma flotante.
+    function calcularDiferencias(detalles,tipo) {
+        const usa2=['2','3'].includes(tipo), usa3=['3','4'].includes(tipo);
+        const cargada=usa3&&detalles.some(x=>x.conteo3!=null&&Number(x.conteo3)>=0);
+        const fisica=x=>x.conteo1!=null||x.conteo2!=null||!['001','999'].includes(upper(x.localiza));
+        const total=vals=>vals.length&&vals.every(v=>v!=null&&Number(v)>=0)
+            ? vals.reduce((a,v)=>a+BigInt(Math.round(Number(v)*10000)),0n):null;
+        const grupos=new Map();
+        for(const x of detalles) {
+            if(!fisica(x)&&!(usa3&&x.conteo3!=null))continue;
+            const k=upper(x.articulo); if(!grupos.has(k))grupos.set(k,[]); grupos.get(k).push(x);
+        }
+        const resultado=[];
+        for(const [codigo,rows] of grupos){
+            const fis=rows.filter(fisica);
+            const c1=total(fis.map(x=>x.conteo1)),c2=usa2?total(fis.map(x=>x.conteo2)):null;
+            const c3=usa3?total(rows.filter(x=>x.conteo3!=null).map(x=>x.conteo3)):null;
+            if((usa2&&(c1==null||c2==null||c1!==c2))||(cargada&&(c1==null||c3==null||c1!==c3||(usa2&&(c2==null||c2!==c3)))))
+                resultado.push({codigo,rows,c1,c2,c3,usa2,usa3});
+        }
+        return resultado;
+    }
+    function mostrarDiferencias(lista,localiza,codigo) {
+        const tipo=String(snapshot.tipoToma||'');
+        if(!['P','1','2','3','4'].includes(tipo)) {
+            mensaje('mensajeConsultaLocal','Descargue nuevamente esta toma para consultar diferencias.','error');return;
+        }
+        const modo=['2','3'].includes(tipo)?'2':'1', campo='conteo'+modo;
+        const correcciones=new Map(filas.filter(x=>x.tipoOperacion==='CORRECCION').map(x=>[filaKey(x.localiza,x.codigoArticulo),x]));
+        const diferencias=calcularDiferencias(snapshot.detalles||[],tipo).filter(g=>
+            (!codigo||g.codigo===codigo)&&(!localiza||g.rows.some(x=>upper(x.localiza)===localiza)));
+        // Las diferencias se mantienen visibles mientras las correcciones estén pendientes.
+        $('tituloResultadoLocal').textContent=diferencias.length+' artículos con diferencias · Editar Conteo '+modo;
+        mensaje('mensajeConsultaLocal',diferencias.length?'Totales descargados de Oracle. Corrija por localización y sincronice en Enviar.':'No hay diferencias en los datos descargados.','ok');
+        const fmt=v=>v==null?'Pendiente':String(Number(v)/10000);
+        for(const g of diferencias.slice(0,200)){
+            const item=document.createElement('div');item.className='consulta-item';
+            const titulo=document.createElement('strong');titulo.textContent=g.codigo+' · '+(articulos.get(g.codigo)?.descripcion||'');
+            const tot=document.createElement('div');tot.className='consulta-conteos';
+            tot.append(crearConteoLocal('Total C1',fmt(g.c1),modo==='1'));
+            if(g.usa2)tot.append(crearConteoLocal('Total C2',fmt(g.c2),modo==='2'));
+            if(g.usa3)tot.append(crearConteoLocal('Excel',fmt(g.c3),false));
+            item.append(titulo,tot);
+            for(const r of g.rows){
+                if(localiza&&upper(r.localiza)!==localiza)continue;
+                const linea=document.createElement('div');linea.className='consulta-editar';
+                const key=filaKey(r.localiza,g.codigo), op=correcciones.get(key);
+                const label=document.createElement('label'); label.textContent='Localización '+r.localiza+' · C'+modo+': '+(r[campo]??'Sin conteo físico');
+                linea.append(label);
+                if(r[campo]!=null){
+                    const entrada=document.createElement('input');entrada.inputMode='decimal';entrada.value=String(op&&op.estado!=='sincronizado'?op.cantidad:r[campo]);
+                    const guardar=document.createElement('button');guardar.type='button';guardar.className='boton principal pequeno';guardar.textContent='Guardar corrección';
+                    const nota=document.createElement('small');nota.textContent=op&&op.estado!=='sincronizado'?op.estado+' · '+(op.ultimoError||'pendiente de enviar'):'';
+                    const bloqueado=!!op&&['incierto','conflicto'].includes(op.estado);
+                    entrada.disabled=bloqueado;guardar.disabled=bloqueado;
+                    guardar.addEventListener('click',async()=>{
+                        if(bloquearCambioToma()||guardandoLocal)return;
+                        const cantidad=entrada.value.trim().replace(',','.');
+                        if(!cantidadValida(cantidad)||Number(cantidad)>=10000000000){nota.textContent='Cantidad inválida.';return;}
+                        if(Number(cantidad)===Number(r[campo])&&!op){nota.textContent='La cantidad no cambió.';return;}
+                        guardar.disabled=true;guardandoLocal=true;
+                        try{
+                            await DB.guardarCorreccion(snapshot.clave,{modo,localiza:r.localiza,codigoArticulo:g.codigo,cantidad});
+                            await refrescarFilas();
+                        }catch(e){nota.textContent=e.message;}
+                        finally{guardandoLocal=false;guardar.disabled=false;}
+                    });
+                    linea.append(entrada,guardar,nota);
+                }
+                item.append(linea);
+            }
+            lista.append(item);
+        }
+        if(diferencias.length>200) $('tituloResultadoLocal').textContent+=' · Primeros 200, filtre por artículo o localización.';
+    }
     async function consultarLocal() {
         const lista = $('listaConsultaLocal');
         lista.replaceChildren();
@@ -368,7 +445,9 @@
             return;
         }
         const filtroEstado = $('consultaEstado').value;
-        const localMap = new Map(filas.map(x=>[filaKey(x.localiza,x.codigoArticulo),x]));
+        if(filtroEstado==='diferencias'){mostrarDiferencias(lista,localiza,codigo);return;}
+        const normales=filas.filter(x=>x.tipoOperacion!=='CORRECCION');
+        const localMap = new Map(normales.map(x=>[filaKey(x.localiza,x.codigoArticulo),x]));
         const resultados = [];
         for (const remoto of snapshot.detalles || []) {
             const key = filaKey(remoto.localiza,remoto.articulo);
@@ -379,7 +458,7 @@
                 origen:remoto.origen,batch:remoto.batch,fechaLote:remoto.fechaLote,estado:'oracle'
             });
         }
-        resultados.push(...filas);
+        resultados.push(...normales);
         const modo=String(snapshot.modo);
         const validoPrevio=v=>v!=null&&Number(v)>=0;
         const visibles = resultados.filter(x=>{
@@ -445,7 +524,7 @@
             const acciones = document.createElement('div'); acciones.className='registro-actions';
             const est = document.createElement('span'); est.className='estado-conteo '+x.estado;
             est.textContent = x.estado; acciones.appendChild(est);
-            if (x.estado !== 'sincronizado') {
+            if (x.estado !== 'sincronizado' && x.estado !== 'incierto') {
                 const quitar = document.createElement('button');
                 quitar.className = 'boton pequeno peligro'; quitar.type='button';
                 quitar.textContent='Descartar';
@@ -645,7 +724,7 @@
                     const key=filaKey($('localiza').value,dato.articuloKey);
                     if (articuloPrecargado!==key) {
                         articuloPrecargado=key;
-                        const pendiente=filas.find(f=>filaKey(f.localiza,f.codigoArticulo)===key&&['pendiente','error'].includes(f.estado));
+                        const pendiente=filas.find(f=>f.tipoOperacion!=='CORRECCION'&&filaKey(f.localiza,f.codigoArticulo)===key&&['pendiente','error'].includes(f.estado));
                         if(pendiente) { $('cantidad').value=''; $('cantidadFinal').value=pendiente.cantidad; }
                         else if(dato.cantidadCodigo) $('cantidad').value=dato.cantidadCodigo;
                         const ref=pendiente||(dato.modo!=='1'?dato.referencia:null);
@@ -742,7 +821,8 @@
                         body:JSON.stringify({
                             idOperacion:op.idOperacion, secuencia:op.secuencia, modo:op.modo,
                             localiza:op.localiza,codigoArticulo:op.codigoArticulo,
-                            cantidad:op.cantidad,origen:op.origen,batch:op.batch
+                            cantidad:op.cantidad,origen:op.origen,batch:op.batch,
+                            tipoOperacion:op.tipoOperacion,cantidadAnterior:op.cantidadAnterior
                         })
                     });
                     data = await resp.json().catch(()=>({mensaje:'Respuesta inválida del servidor.'}));

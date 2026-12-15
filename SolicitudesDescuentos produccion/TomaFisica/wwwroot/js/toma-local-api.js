@@ -141,7 +141,7 @@ $('sincronizarIis').addEventListener('click',async()=>{
         .filter(x=>['pendiente','incierto','error'].includes(x.estado));
     const codigosPendientes=(await DB.listarCodigosIdentidad(preparada)).filter(x=>x.estado!=='sincronizado');
     if(!pendientes.length&&!codigosPendientes.length){aviso('No hay conteos ni códigos pendientes de sincronizar.');return;}
-    if(!confirm('¿Enviar '+pendientes.length+' conteos y '+codigosPendientes.length+' códigos de barras al servidor? No se sobrescriben los existentes.'))return;
+    if(!confirm('¿Enviar '+pendientes.length+' conteos y '+codigosPendientes.length+' códigos de barras al servidor? Las correcciones explícitas actualizarán solo la cantidad física si el valor original no cambió.'))return;
     let codOk=0,codError=0;
     for(const op of codigosPendientes){
         try{
@@ -179,7 +179,8 @@ $('sincronizarIis').addEventListener('click',async()=>{
                 const body=JSON.stringify({
                     idOperacion:op.idOperacion,secuencia:op.secuencia,modo:op.modo,
                     localiza:op.localiza,codigoArticulo:op.codigoArticulo,
-                    cantidad:op.cantidad,origen:op.origen,batch:op.batch
+                    cantidad:op.cantidad,origen:op.origen,batch:op.batch,
+                    tipoOperacion:op.tipoOperacion,cantidadAnterior:op.cantidadAnterior
                 });
                 for(let intento=0; intento<3; intento++){
                     respuesta=await api('sincronizar',{method:'POST',

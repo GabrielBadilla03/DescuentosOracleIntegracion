@@ -1,0 +1,9 @@
+# Correcciones de diferencias offline
+
+Ejecutar SQL/INV_OFFLINE_SYNC_CORRECCION.sql antes de publicar IIS. Agrega tipo de operación y cantidad anterior a auditoría existente; no elimina filas. Publicar web y actualizar APK 1.2.3; regenerar Windows si se desea usar el flujo compartido allí. Descargar nuevamente la toma para tener tipo y verificación. Android oculta la navegación superior repetida y respaldo en Enviar; no borra datos.
+
+Consulta > filtro Diferencias de conteos compara totales por artículo tal como Crear/Aplicar. Editar cantidades finales por localización, no cajas. Tipos 2/3 editan C2; tipos 1/4 (P legado) C1. Solo se corrige un conteo físico existente, en toma L con diferencia vigente. Excel-only en 999 se muestra sin editor si no hay conteo físico; usar captura normal si se requiere registrar el primero. C3 nunca se edita. Una diferencia entre C1 y Excel no necesariamente se resuelve editando C2.
+
+La operación CORRECCION usa el mismo canal offline, UUID, bloqueos y transacción, exige coincidencia de la cantidad anterior y diferencia vigente; guarda auditoría con usuario que sincronizó y cantidad anterior/nueva. No modifica COD_USUARIO del detalle, batch, origen, CAN_EXISTE ni otros conteos. Conflicto no sobrescribe; descargar de nuevo tras resolver pendientes. No usar transferencia por archivos para correcciones. Las diferencias mostradas son de la preparación, no en tiempo real; volver a descargar para conocer cambios de otros equipos.
+
+Pruebas IIS/Oracle: tipos 2/3 solo C2; tipo 4 solo C1; varias ubicaciones, 001, Excel 999 sin conteo, cero, conflicto concurrente, reenvío mismo UUID, toma aplicada, usuario original A y corrector B, autor null histórico, mantener C3. Revisar actualización de APK sin desinstalar y sincronización de pendientes existentes.
