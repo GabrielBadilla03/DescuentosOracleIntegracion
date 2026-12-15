@@ -61,7 +61,8 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
     private sealed record FilaExcel(string Codigo, decimal Cantidad, string Referencia);
     private sealed record ArticuloExcel(string Codigo, string Descripcion, string Medida);
     private sealed record ComparacionExcel(string Codigo, string Descripcion, string Medida,
-        decimal? Conteo1, decimal? Conteo2, decimal? Verificacion, decimal? CantidadFinal, bool Diferente);
+        decimal? Conteo1, decimal? Conteo2, decimal? Verificacion, decimal? CantidadFinal, bool Diferente,
+        List<LineaDiferencia> Localizaciones);
 
     private static List<FilaExcel> LeerVerificacion(IReadOnlyList<IFormFile> archivos, CancellationToken ct)
     {
@@ -330,7 +331,7 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
         var usa3 = RequiereVerificacionExcel(tipo);
         var detalles = await _context.INV_DETTOMAFIs.AsNoTracking()
             .Where(x => x.SECUENCIA == toma.SECUENCIA && x.COD_LOTE == LotePredeterminado)
-            .Select(x => new { x.COD_ARTICULO,x.LOCALIZA,x.CONTEO1,x.CONTEO2,x.CONTEO3,x.CAN_EXISTE }).ToListAsync(ct);
+            .ToListAsync(ct);
         // Incluir también cantidades definitivas de filas auxiliares antiguas.
         var totalesFinales = detalles.GroupBy(x => Normalizar(x.COD_ARTICULO))
             .ToDictionary(g => g.Key, g => g.Sum(x => x.CAN_EXISTE));
@@ -350,7 +351,10 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
                     (usa2 && (!c2.HasValue || c2 != c3))));
             catalogo.TryGetValue(g.Key,out var articulo);
             return new ComparacionExcel(g.Key,articulo?.Descripcion ?? "",articulo?.Medida ?? "",
-                c1,c2,c3,Normalizar(toma.ESTADO) == "A" ? totalesFinales[g.Key] : null,diferencia);
+                c1,c2,c3,Normalizar(toma.ESTADO) == "A" ? totalesFinales[g.Key] : null,diferencia,
+                diferencia && Normalizar(toma.ESTADO) == "L"
+                    ? fisicos.OrderBy(x => x.LOCALIZA, StringComparer.Ordinal).Select(CrearLineaDiferencia).ToList()
+                    : new List<LineaDiferencia>());
         }).ToList();
     }
 

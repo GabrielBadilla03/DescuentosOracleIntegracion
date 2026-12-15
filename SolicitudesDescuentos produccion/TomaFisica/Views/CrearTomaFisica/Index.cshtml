@@ -499,7 +499,7 @@
                     <div id="mensajeDiferencias" class="mensaje" role="status"></div>
                     <div class="table-responsive mt-2" style="max-height:65vh;overflow:auto">
                         <table class="table table-sm table-striped align-middle mb-0">
-                            <thead class="table-light"><tr><th>Código</th><th>Descripción</th><th>Unidad</th><th class="text-end">Conteo 1</th><th id="difHead2" class="text-end">Conteo 2</th><th id="difHead3" class="text-end">Verificación</th><th id="difHeadSeleccion" hidden>Cantidad correcta</th><th id="difHeadFinal" class="text-end" hidden>Cantidad final</th></tr></thead>
+                            <thead class="table-light"><tr><th>Código</th><th>Descripción</th><th>Unidad</th><th class="text-end">Conteo 1</th><th id="difHead2" class="text-end">Conteo 2</th><th id="difHead3" class="text-end">Verificación</th><th id="difHeadSeleccion" hidden>Cantidad correcta</th><th id="difHeadFinal" class="text-end" hidden>Cantidad final</th><th id="difHeadLineas" hidden>Localizaciones</th></tr></thead>
                             <tbody id="filasDiferencias"></tbody>
                         </table>
                     </div>
@@ -532,6 +532,7 @@
     const urlAplicar = '@Url.Action("AplicarToma", "CrearTomaFisica")';
     const urlVerificacion = '@Url.Action("CargarVerificacionExcel", "CrearTomaFisica")';
     const urlDiferencias = '@Url.Action("DiferenciasExcel", "CrearTomaFisica")';
+    const urlEliminarLinea = '@Url.Action("EliminarLineaDiferencia", "CrearTomaFisica")';
     const urlExportar = '@Url.Action("DescargarConteoExcel", "CrearTomaFisica")';
 
     const token = document.querySelector('#formToken input[name="__RequestVerificationToken"]')?.value ?? '';
@@ -560,7 +561,7 @@
     const btnAplicarToma = document.getElementById('btnAplicarToma');
     const mensajeAplicar = document.getElementById('mensajeAplicar');
     const porId = id => document.getElementById(id);
-    let cargandoExcel = false, versionDiferencias = 0, ultimaToma = null, aplicando = false;
+    let cargandoExcel = false, versionDiferencias = 0, ultimaToma = null, aplicando = false, eliminandoLinea = false;
     let diferenciasListas = false, filasActuales = [];
     const selecciones = new Map();
     function puedeSeleccionar() {
@@ -576,14 +577,15 @@
         const fisicosListos=!!toma?.conteo1Completo && (!toma?.requiereConteo2 || !!toma?.conteo2Completo);
         porId('instruccionesSeleccion').classList.toggle('d-none-forzada',!seleccionar);
         porId('avanceSeleccion').textContent=diferenciasListas?elegidos+' / '+total+' diferencias seleccionadas':'Consultando diferencias…';
-        btnAplicarToma.disabled=!secuenciaConsulta || cargandoExcel || aplicando ||
+        btnAplicarToma.disabled=!secuenciaConsulta || cargandoExcel || aplicando || eliminandoLinea ||
             ((toma?.requiereVerificacion || toma?.requiereConteo2) ?
                 !(seleccionar && diferenciasListas && fisicosListos && elegidos===total) : toma?.puedeAplicar!==true);
         if(seleccionar && diferenciasListas && fisicosListos)
             resumenAplicacion.textContent=elegidos===total?'Cantidades revisadas. Al aplicar se guardará la cantidad final en CAN_EXISTE.':
                 'Seleccione la cantidad correcta de los '+(total-elegidos)+' artículos pendientes de revisión.';
         else if(toma) resumenAplicacion.textContent=toma.motivoAplicacion??'';
-        for(const select of porId('filasDiferencias').querySelectorAll('select')) select.disabled=cargandoExcel||aplicando;
+        for(const control of porId('filasDiferencias').querySelectorAll('select, button[data-eliminar-linea]'))
+            control.disabled=cargandoExcel||aplicando||eliminandoLinea||!diferenciasListas;
     }
     const resumenAplicacion = document.getElementById('resumenAplicacion');
 
@@ -836,6 +838,7 @@
         porId('difHead3').textContent='Verificación (Conteo 3)';
         porId('difHeadSeleccion').hidden=!puedeSeleccionar();
         porId('difHeadFinal').hidden=!puedeSeleccionar() && toma.estado!=='A';
+        porId('difHeadLineas').hidden=toma.estado!=='L';
         if(recargarDiferencias) void cargarDiferencias();
 
         document.getElementById('detSecuencia').textContent = toma.secuencia ?? '';
@@ -932,6 +935,79 @@
         }
     }
 
+    async function eliminarLineaDiferencia(fila, linea, secuencia) {
+        if(eliminandoLinea||cargandoExcel||aplicando||!diferenciasListas||
+            secuencia!==secuenciaConsulta||ultimaToma?.estado!=='L')return;
+        const texto='¿Eliminar toda la línea física del artículo '+fila.codigo+' en localización '+linea.localiza+
+            '? Se eliminarán Conteo 1 y Conteo 2 de esa ubicación. Se conservará la verificación Excel. Esta acción es definitiva.';
+        if(!window.confirm(texto))return;
+        eliminandoLinea=true;
+        actualizarEstadoAplicacion();actualizarBotonVerificacion();
+        const body=new FormData();
+        body.append('__RequestVerificationToken',token);
+        body.append('secuencia',String(secuencia));
+        body.append('codigoArticulo',linea.codigoArticulo);
+        body.append('localiza',linea.localiza);
+        body.append('firma',linea.firma);
+        let mensaje='', exito=false;
+        try {
+            const response=await fetch(urlEliminarLinea,{method:'POST',body,headers:{Accept:'application/json'}});
+            const data=await leerJson(response);
+            if(!response.ok||data?.ok!==true)throw new Error(errorServidor(data,'No fue posible eliminar la línea.'));
+            mensaje=data.mensaje;exito=true;
+            if(secuencia===secuenciaConsulta){
+                selecciones.delete(fila.codigo);
+                diferenciasListas=false;
+                if(data.toma)renderizarDetalle(data.toma,false);
+            }
+        } catch(e){mensaje=e.message;}
+        finally{
+            eliminandoLinea=false;
+            if(secuencia===secuenciaConsulta){
+                await cargarDiferencias();
+                mostrarMensaje(porId('mensajeDiferencias'),mensaje,exito?'ok':'error');
+            }
+            actualizarBotonVerificacion();actualizarEstadoAplicacion();
+        }
+    }
+    function detalleLocalizaciones(fila, secuencia, tr, data) {
+        const sub=document.createElement('tr');sub.hidden=true;
+        const td=document.createElement('td');
+        td.colSpan=4+Number(!!data.requiereConteo2)+Number(!!data.requiereVerificacion)+
+            (puedeSeleccionar()?2:0)+1;
+        const panel=document.createElement('div');panel.className='border rounded p-2 bg-light';
+        const tabla=document.createElement('table');tabla.className='table table-sm align-middle mb-0';
+        const head=tabla.createTHead().insertRow();
+        for(const titulo of ['Localización','Conteo 1',...(data.requiereConteo2?['Conteo 2']:[]),
+            'Usuario','Batch','Acción']){
+            const th=document.createElement('th');th.textContent=titulo;head.append(th);
+        }
+        const cuerpo=tabla.createTBody();
+        for(const linea of fila.localizaciones??[]){
+            const row=cuerpo.insertRow();
+            for(const valor of [linea.localiza,linea.conteo1,...(data.requiereConteo2?[linea.conteo2]:[]),
+                linea.usuario,linea.batch])row.insertCell().textContent=valor??'—';
+            const boton=document.createElement('button');boton.type='button';
+            boton.className='btn btn-outline-danger btn-sm';boton.textContent='Eliminar línea';
+            boton.dataset.eliminarLinea='1';
+            boton.addEventListener('click',()=>void eliminarLineaDiferencia(fila,linea,secuencia));
+            row.insertCell().append(boton);
+        }
+        panel.append(tabla);td.append(panel);sub.append(td);
+        const accion=document.createElement('td');
+        if((fila.localizaciones??[]).length){
+            const boton=document.createElement('button');boton.type='button';
+            boton.className='btn btn-outline-secondary btn-sm';boton.textContent='Ver líneas ('+fila.localizaciones.length+')';
+            boton.setAttribute('aria-expanded','false');
+            boton.addEventListener('click',()=>{
+                sub.hidden=!sub.hidden;boton.setAttribute('aria-expanded',String(!sub.hidden));
+                boton.textContent=sub.hidden?'Ver líneas ('+fila.localizaciones.length+')':'Ocultar líneas';
+            });
+            accion.append(boton);
+        }else accion.textContent='Sin conteo físico';
+        tr.append(accion);
+        return sub;
+    }
     async function cargarDiferencias() {
         if (!secuenciaConsulta || !ultimaToma) return;
         const secuencia=secuenciaConsulta, version=++versionDiferencias;
@@ -995,7 +1071,9 @@
                     final.textContent=fila.cantidadFinal==null?'—':String(fila.cantidadFinal);
                     tr.append(final);
                 }
+                const sub=ultimaToma?.estado==='L'?detalleLocalizaciones(fila,secuencia,tr,data):null;
                 fragmento.append(tr);
+                if(sub)fragmento.append(sub);
             }
             cuerpo.replaceChildren(fragmento);
             diferenciasListas=true;actualizarEstadoAplicacion();
@@ -1007,7 +1085,7 @@
         }
     }
     function actualizarBotonVerificacion() {
-        porId('btnCargarVerificacion').disabled = cargandoExcel || aplicando ||
+        porId('btnCargarVerificacion').disabled = cargandoExcel || aplicando || eliminandoLinea ||
             !secuenciaConsulta || ultimaToma?.estado !== 'L' ||
             ultimaToma?.requiereVerificacion !== true || !porId('archivoVerificacion').files.length;
     }
@@ -1020,7 +1098,7 @@
     });
 
     async function cargarVerificacion() {
-        if(cargandoExcel||aplicando||!secuenciaConsulta||!ultimaToma ||
+        if(cargandoExcel||aplicando||eliminandoLinea||!secuenciaConsulta||!ultimaToma ||
             ultimaToma.estado!=='L'||ultimaToma.requiereVerificacion!==true) return;
         const secuencia=secuenciaConsulta;
         const archivos=porId('archivoVerificacion').files;
@@ -1078,7 +1156,7 @@
     });
 
     async function aplicarToma() {
-        if (!secuenciaConsulta || btnAplicarToma.disabled || cargandoExcel || aplicando) return;
+        if (!secuenciaConsulta || btnAplicarToma.disabled || cargandoExcel || aplicando || eliminandoLinea) return;
 
         const requiereRevision=ultimaToma?.requiereVerificacion===true || ultimaToma?.requiereConteo2===true;
         const decisiones=requiereRevision?Array.from(selecciones.values()).map(({firma,...x})=>x):[];
