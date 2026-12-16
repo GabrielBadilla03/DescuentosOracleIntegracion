@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Oracle.ManagedDataAccess.Client;
 using TomaFisica.Data;
 using TomaFisica.ModelsTomaFis;
 
@@ -31,7 +32,14 @@ public partial class CrearTomaFisicaController : Controller
         return View();
     }
 
+    private IQueryable<INV_TOMAFI> TomasActivasBodega() =>
+        _context.INV_TOMAFIs.AsNoTracking().Where(x =>
+            x.COD_CIA != null && x.COD_CIA.Trim() == CodCiaFijo &&
+            x.COD_BODEGA != null && x.ESTADO != null &&
+            (x.ESTADO.Trim().ToUpper() == "P" || x.ESTADO.Trim().ToUpper() == "L"));
+
     [HttpGet]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> DatosIniciales(
         CancellationToken cancellationToken)
     {
@@ -50,6 +58,12 @@ public partial class CrearTomaFisicaController : Controller
             codSucursal,
             cancellationToken);
 
+        var activas = await TomasActivasBodega()
+            .Select(x => new { x.COD_BODEGA, x.SECUENCIA, x.ESTADO })
+            .ToListAsync(cancellationToken);
+        var porBodega = activas.GroupBy(x => Normalizar(x.COD_BODEGA))
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.SECUENCIA).First());
+
         var siguienteSecuencia =
             await ObtenerSiguienteSecuenciaAsync(cancellationToken);
 
@@ -62,10 +76,16 @@ public partial class CrearTomaFisicaController : Controller
             estado = EstadoNuevaToma,
             estadoDescripcion = "Listo para toma",
             siguienteSecuencia,
-            bodegas = bodegas.Select(x => new
+            bodegas = bodegas.Select(x =>
             {
-                codigo = (x.COD_BODEGA ?? "").Trim(),
-                descripcion = (x.DES_BODEGA ?? "").Trim()
+                porBodega.TryGetValue(Normalizar(x.COD_BODEGA), out var activa);
+                return new
+                {
+                    codigo = (x.COD_BODEGA ?? "").Trim(),
+                    descripcion = (x.DES_BODEGA ?? "").Trim(),
+                    tomaActiva = activa?.SECUENCIA,
+                    estadoTomaActiva = activa?.ESTADO
+                };
             })
         });
     }
@@ -142,11 +162,35 @@ public partial class CrearTomaFisicaController : Controller
 
         await using var transaction =
             await _context.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable,
+                IsolationLevel.ReadCommitted,
                 cancellationToken);
 
         try
         {
+            // Serializar las altas (incluida la asignación MAX+1) y evitar
+            // carreras entre la comprobación y la inserción. NOWAIT evita
+            // mantener una petición esperando si otra transacción usa la tabla.
+            await _context.Database.ExecuteSqlRawAsync(
+                "LOCK TABLE TOMAFIS.INV_TOMAFIS IN SHARE ROW EXCLUSIVE MODE NOWAIT", cancellationToken);
+
+            var activa = await TomasActivasBodega()
+                .Where(x => x.COD_BODEGA.Trim().ToUpper() == bodegaKey)
+                .OrderByDescending(x => x.SECUENCIA)
+                .Select(x => new { x.SECUENCIA, x.ESTADO })
+                .FirstOrDefaultAsync(cancellationToken);
+            if (activa != null)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return Conflict(new
+                {
+                    ok = false,
+                    codigo = "BODEGA_TOMA_ACTIVA",
+                    tomaActiva = activa.SECUENCIA,
+                    estadoTomaActiva = activa.ESTADO,
+                    mensaje = $"La bodega {bodegaKey} ya tiene la toma {activa.SECUENCIA} en estado {Normalizar(activa.ESTADO)}. Debe aplicarla antes de crear otra."
+                });
+            }
+
             var nuevaSecuencia =
                 await ObtenerSiguienteSecuenciaAsync(cancellationToken);
 
@@ -203,6 +247,13 @@ public partial class CrearTomaFisicaController : Controller
                 fechaMovimiento = nuevaToma.FEC_MOVTO.ToString("dd/MM/yyyy HH:mm"),
                 siguienteSecuencia = nuevaSecuencia + 1
             });
+        }
+        catch (OracleException ex) when (ex.Number == 54)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            _context.ChangeTracker.Clear();
+            return Conflict(new { ok = false, codigo = "TOMA_OCUPADA",
+                mensaje = "Otra operación está modificando las tomas físicas. Actualice las bodegas y vuelva a intentar." });
         }
         catch (DbUpdateException ex)
         {

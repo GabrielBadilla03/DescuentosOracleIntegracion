@@ -301,6 +301,22 @@
         outline-offset: 4px;
         border-radius: 3px;
     }
+    .orden-diferencias {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        font-weight: inherit;
+        white-space: nowrap;
+        cursor: pointer;
+    }
+    .orden-diferencias:hover { text-decoration: underline; }
+    .orden-diferencias:focus-visible { outline: 2px solid #dc3545; outline-offset: 3px; }
+    .orden-diferencias [data-flecha-orden] { font-weight: 700; }
 </style>
 
 <div class="crear-toma-page">
@@ -367,7 +383,7 @@
                     </div>
 
                     <div class="small text-muted mt-2">
-                        La toma se crea en <b>L - Listo para toma</b> para poder iniciar los conteos.
+                        La toma se crea en <b>L - Listo para toma</b> para poder iniciar los conteos. Solo se permite una toma pendiente o lista por bodega. Las bodegas ocupadas se muestran deshabilitadas.
                     </div>
 
                     <div class="acciones">
@@ -591,7 +607,7 @@
                     <div id="mensajeDiferencias" class="mensaje" role="status"></div>
                     <div class="table-responsive mt-2" style="max-height:65vh;overflow:auto">
                         <table class="table table-sm table-striped align-middle mb-0">
-                            <thead class="table-light"><tr><th>Código</th><th>Descripción</th><th>Unidad</th><th class="text-end">Conteo 1</th><th id="difHead2" class="text-end">Conteo 2</th><th id="difHead3" class="text-end">Verificación</th><th id="difHeadSeleccion" hidden>Cantidad correcta</th><th id="difHeadFinal" class="text-end" hidden>Cantidad final</th><th id="difHeadLineas" hidden>Localizaciones</th></tr></thead>
+                            <thead class="table-light"><tr><th aria-sort="ascending"><button type="button" class="orden-diferencias" data-orden-dif="codigo">Código <span data-flecha-orden aria-hidden="true">↑</span></button></th><th>Descripción</th><th>Unidad</th><th class="text-end"><button type="button" class="orden-diferencias" data-orden-dif="conteo1">Conteo 1 <span data-flecha-orden aria-hidden="true"></span></button></th><th id="difHead2" class="text-end"><button type="button" class="orden-diferencias" data-orden-dif="conteo2">Conteo 2 <span data-flecha-orden aria-hidden="true"></span></button></th><th id="difHead3" class="text-end"><button type="button" class="orden-diferencias" data-orden-dif="verificacion">Verificación (Conteo 3) <span data-flecha-orden aria-hidden="true"></span></button></th><th id="difHeadSeleccion" hidden>Cantidad correcta</th><th id="difHeadFinal" class="text-end" hidden>Cantidad final</th><th id="difHeadLineas" hidden>Localizaciones</th></tr></thead>
                             <tbody id="filasDiferencias"></tbody>
                         </table>
                     </div>
@@ -643,6 +659,11 @@
     const btnCrear = document.getElementById('btnCrear');
     const mensajeCrear = document.getElementById('mensajeCrear');
     const resultadoCreado = document.getElementById('resultadoCreado');
+    let creandoToma=false, cargandoBodegas=false;
+    function actualizarBotonCrear(){
+        btnCrear.disabled=creandoToma||cargandoBodegas||!codBodega.value||!!codBodega.selectedOptions[0]?.disabled;
+    }
+    codBodega.addEventListener('change',actualizarBotonCrear);
 
     const filtroSecuencia = document.getElementById('filtroSecuencia');
     const filtroEstado = document.getElementById('filtroEstado');
@@ -666,6 +687,59 @@
     const selecciones = new Map();
     let filtroUsuarioDif='', secuenciaFiltroUsuarioDif=0;
     const normalizarDif=v=>String(v??'').trim().toUpperCase();
+    let ordenDif={campo:'codigo',asc:true};
+    const coladorCodigoDif=new Intl.Collator('es',{numeric:true,sensitivity:'base'});
+    function compararFilasDif(a,b,orden){
+        const {campo,asc}=orden, direccion=asc?1:-1;
+        const codigo=(x,y)=>coladorCodigoDif.compare(String(x??''),String(y??''))||
+            String(x??'').localeCompare(String(y??''),'es');
+        if(campo==='codigo')return direccion*codigo(a.codigo,b.codigo);
+        const va=a[campo],vb=b[campo];
+        // Pendiente/Sin cargar no equivale a cero. Siempre al final.
+        if(va==null||vb==null){
+            if(va==null&&vb!=null)return 1;
+            if(va!=null&&vb==null)return -1;
+        }else{
+            const diferencia=Number(va)-Number(vb);
+            if(diferencia)return direccion*diferencia;
+        }
+        return codigo(a.codigo,b.codigo);
+    }
+    function pintarOrdenDif(){
+        for(const boton of document.querySelectorAll('[data-orden-dif]')){
+            const activo=boton.dataset.ordenDif===ordenDif.campo;
+            const th=boton.closest('th');
+            if(activo)th.setAttribute('aria-sort',ordenDif.asc?'ascending':'descending');
+            else th.removeAttribute('aria-sort');
+            boton.querySelector('[data-flecha-orden]').textContent=activo?(ordenDif.asc?'↑':'↓'):'';
+            boton.title=activo?(ordenDif.asc?'Orden ascendente; pulsar para descendente':'Orden descendente; pulsar para ascendente'):'Ordenar ascendentemente';
+        }
+    }
+    function ordenarTablaDif(){
+        pintarOrdenDif();
+        if(!diferenciasListas)return;
+        const cuerpo=porId('filasDiferencias'), grupos=new Map();
+        for(const tr of Array.from(cuerpo.children)){
+            if(tr.dataset.articuloDiferencia===undefined)continue;
+            const sub=tr.nextElementSibling;
+            grupos.set(tr.dataset.articuloDiferencia,[tr,...(sub?.dataset.detalleArticulo===tr.dataset.articuloDiferencia?[sub]:[])]);
+        }
+        const fragmento=document.createDocumentFragment();
+        for(const fila of filasActuales.slice().sort((a,b)=>compararFilasDif(a,b,ordenDif))){
+            for(const nodo of grupos.get(normalizarDif(fila.codigo))??[])fragmento.append(nodo);
+        }
+        // Mover las filas existentes conserva sus controles, selecciones y detalles.
+        cuerpo.append(fragmento);
+        aplicarFiltroUsuarioDif();
+    }
+    for(const boton of document.querySelectorAll('[data-orden-dif]')){
+        boton.addEventListener('click',()=>{
+            const campo=boton.dataset.ordenDif;
+            ordenDif={campo,asc:campo===ordenDif.campo?!ordenDif.asc:true};
+            ordenarTablaDif();
+        });
+    }
+    pintarOrdenDif();
     const claveUbicacionDif=(articulo,localiza)=>JSON.stringify([normalizarDif(articulo),normalizarDif(localiza)]);
     function indexarAsignacionesDif(tareas){
         const porArticulo=new Map(), porLinea=new Map(), usuarios=new Map();
@@ -800,10 +874,13 @@
 
         if (!crear) {
             consultarTomas();
+        } else if (!creandoToma&&!cargandoBodegas) {
+            void cargarDatosIniciales();
         }
     }
 
     function cargarBodegasEnSelects(bodegas) {
+        const filtroAnterior=filtroBodega.value, bodegaAnterior=codBodega.value;
         codBodega.innerHTML = '<option value="">Seleccione una bodega</option>';
         filtroBodega.innerHTML = '<option value="">Todas</option>';
 
@@ -812,7 +889,8 @@
 
             const opcionCrear = document.createElement('option');
             opcionCrear.value = bodega.codigo ?? '';
-            opcionCrear.textContent = texto;
+            opcionCrear.disabled=bodega.tomaActiva!=null;
+            opcionCrear.textContent = texto+(opcionCrear.disabled?' — Toma '+bodega.tomaActiva+' ('+bodega.estadoTomaActiva+') activa':'');
             codBodega.appendChild(opcionCrear);
 
             const opcionFiltro = document.createElement('option');
@@ -820,14 +898,21 @@
             opcionFiltro.textContent = texto;
             filtroBodega.appendChild(opcionFiltro);
         }
+        if(Array.from(filtroBodega.options).some(o=>o.value===filtroAnterior))filtroBodega.value=filtroAnterior;
+        if(Array.from(codBodega.options).some(o=>o.value===bodegaAnterior&&!o.disabled))codBodega.value=bodegaAnterior;
+        else codBodega.value='';
+        actualizarBotonCrear();
     }
 
-    async function cargarDatosIniciales() {
-        mostrarMensaje(mensajeCrear, '');
-        btnCrear.disabled = true;
+    async function cargarDatosIniciales(conservarMensaje=false) {
+        if(cargandoBodegas)return;
+        if(!conservarMensaje)mostrarMensaje(mensajeCrear, '');
+        cargandoBodegas=true;
+        actualizarBotonCrear();
 
         try {
             const response = await fetch(urlDatos, {
+                cache:'no-store',
                 headers: { 'Accept': 'application/json' }
             });
             const data = await leerJson(response);
@@ -849,24 +934,27 @@
                     `No hay bodegas para CIA ${data.codCia ?? '001'} y sucursal ${data.codSucursal ?? ''}.`);
             }
 
-            btnCrear.disabled = false;
-            codBodega.focus();
+            if(!conservarMensaje&&(data.bodegas??[]).every(b=>b.tomaActiva!=null))
+                mostrarMensaje(mensajeCrear,'Todas las bodegas tienen una toma activa. Aplique una antes de crear otra.','info');
+            if(!panelCrear.classList.contains('d-none-forzada'))codBodega.focus();
         }
         catch (error) {
             codBodega.innerHTML = '<option value="">Sin bodegas</option>';
             filtroBodega.innerHTML = '<option value="">Sin bodegas</option>';
             mostrarMensaje(mensajeCrear, error?.message ?? 'No fue posible cargar la pantalla.', 'error');
         }
+        finally {cargandoBodegas=false;actualizarBotonCrear();}
     }
 
     formCrear.addEventListener('submit', async event => {
         event.preventDefault();
+        if(creandoToma||cargandoBodegas)return;
 
         const bodega = codBodega.value.trim();
         const tipoValor = tipo.value.trim();
 
-        if (!bodega) {
-            mostrarMensaje(mensajeCrear, 'Seleccione una bodega.', 'error');
+        if (!bodega || codBodega.selectedOptions[0]?.disabled) {
+            mostrarMensaje(mensajeCrear, 'Seleccione una bodega disponible, sin toma activa.', 'error');
             codBodega.focus();
             return;
         }
@@ -877,7 +965,8 @@
             return;
         }
 
-        btnCrear.disabled = true;
+        creandoToma=true;
+        actualizarBotonCrear();
         btnCrear.textContent = 'Creando...';
         resultadoCreado.classList.remove('visible');
         mostrarMensaje(mensajeCrear, '');
@@ -900,6 +989,8 @@
             const data = await leerJson(response);
 
             if (!response.ok || data?.ok !== true) {
+                if(data?.codigo==='BODEGA_TOMA_ACTIVA'||data?.codigo==='TOMA_OCUPADA')
+                    await cargarDatosIniciales(true);
                 throw new Error(errorServidor(data, 'No fue posible crear la toma.'));
             }
 
@@ -915,13 +1006,18 @@
             resultadoCreado.classList.add('visible');
             observacion.value = '';
             tipo.value = '1';
-            codBodega.focus();
+            // Marcar inmediatamente la bodega ocupada aunque falle la recarga.
+            const creada=Array.from(codBodega.options).find(o=>o.value===bodega);
+            if(creada){creada.disabled=true;creada.textContent+=' — Toma '+data.secuencia+' activa';}
+            codBodega.value='';
+            await cargarDatosIniciales(true);
         }
         catch (error) {
             mostrarMensaje(mensajeCrear, error?.message ?? 'Error al crear la toma.', 'error');
         }
         finally {
-            btnCrear.disabled = false;
+            creandoToma=false;
+            actualizarBotonCrear();
             btnCrear.textContent = 'Crear toma física';
         }
     });
@@ -1013,7 +1109,10 @@
         if (porId('etapaExportar').selectedOptions[0]?.disabled) porId('etapaExportar').value='1';
         porId('difHead2').hidden=!toma.requiereConteo2;
         porId('difHead3').hidden=!toma.requiereVerificacion;
-        porId('difHead3').textContent='Verificación (Conteo 3)';
+        if ((ordenDif.campo==='conteo2'&&!toma.requiereConteo2) ||
+            (ordenDif.campo==='verificacion'&&!toma.requiereVerificacion))
+            ordenDif={campo:'codigo',asc:true};
+        pintarOrdenDif();
         porId('difHeadSeleccion').hidden=!puedeSeleccionar();
         porId('difHeadFinal').hidden=!puedeSeleccionar() && toma.estado!=='A';
         porId('difHeadLineas').hidden=toma.estado!=='L';
@@ -1383,7 +1482,7 @@
             selecciones.clear();
             const seleccionar=puedeSeleccionar();
             const fragmento=document.createDocumentFragment();
-            for(const fila of filasActuales) {
+            for(const fila of filasActuales.slice().sort((a,b)=>compararFilasDif(a,b,ordenDif))) {
                 const tr=document.createElement('tr');tr.dataset.articuloDiferencia=normalizarDif(fila.codigo);
                 const cantidades=[fila.conteo1,fila.conteo2,fila.verificacion];
                 const visibles=[true,data.requiereConteo2,data.requiereVerificacion];
