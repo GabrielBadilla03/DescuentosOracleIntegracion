@@ -286,6 +286,21 @@
     #dialogUsuariosReparto::backdrop { background: rgba(0,0,0,.45); }
     #resultadosUsuariosReparto { max-height: 48vh; overflow: auto; }
     #dialogUsuariosReparto .table { font-size: .9rem; }
+    .panel-plegable-toma > summary {
+        cursor: pointer;
+        font-weight: 700;
+        padding: 2px 0;
+    }
+    .panel-plegable-toma[open] > summary {
+        padding-bottom: 10px;
+        margin-bottom: 10px;
+        border-bottom: 1px solid #dee2e6;
+    }
+    .panel-plegable-toma > summary:focus-visible {
+        outline: 2px solid #dc3545;
+        outline-offset: 4px;
+        border-radius: 3px;
+    }
 </style>
 
 <div class="crear-toma-page">
@@ -468,8 +483,8 @@
                     </div>
                 </div>
 
-                <div id="panelVerificacionExcel" class="border rounded p-3 mt-3 d-none-forzada">
-                    <div class="fw-bold">Verificación por Excel (Conteo 3)</div>
+                <details id="panelVerificacionExcel" class="panel-plegable-toma border rounded p-3 mt-3 d-none-forzada">
+                    <summary>Verificación por Excel (Conteo 3)</summary>
                     <p class="small text-muted mb-2">Cargue el inventario de la bodega: CODIGO y EXISTENCIA o CANTIDAD. Se busca por código de artículo o código de barras, primero conservando los ceros iniciales y luego quitándolos si no hay coincidencia. La cantidad se redondea a un decimal. Se conserva la localización existente del artículo; si no tiene ningún registro en la toma, se crea en 999. No se modifica Conteo 1 ni Conteo 2. Puede cargar la verificación aunque existan conteos pendientes; para aplicar deberá completar las etapas requeridas.</p>
                     <label for="archivoVerificacion" class="dato-auto-label">Archivo(s) .xlsx de esta toma</label>
                     <input id="archivoVerificacion" class="form-control" type="file" accept=".xlsx" multiple />
@@ -483,9 +498,9 @@
                         <span>Procesando Excel y guardando en Oracle…</span>
                     </div>
                     <div id="mensajeVerificacion" class="mensaje" role="status" aria-live="polite"></div>
-                </div>
-                <div class="border rounded p-3 mt-3">
-                    <div class="fw-bold mb-2">Exportar conteos a Excel</div>
+                </details>
+                <details id="panelExportarExcel" class="panel-plegable-toma border rounded p-3 mt-3">
+                    <summary>Exportar conteos a Excel</summary>
                     <div class="d-flex gap-2 flex-wrap">
                         <select id="etapaExportar" class="form-select" style="max-width:240px" aria-label="Etapa a exportar">
                             <option value="1">Conteo 1</option>
@@ -497,10 +512,10 @@
                         <button id="btnExportarExcel" type="button" class="btn btn-outline-success">Descargar Excel</button>
                     </div>
                     <div class="small text-muted mt-1">Código, descripción, cantidad y unidad de medida. En totales finales y diferencias: producto terminado con guion tras los dos primeros caracteres; otros tipos con ceros hasta un mínimo de 9 caracteres.</div>
-                </div>
-                <div id="panelReparto" class="border rounded p-3 mt-3">
-                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-                        <div class="fw-bold">Usuarios de la toma y reparto de reconteos</div>
+                </details>
+                <details id="panelReparto" class="panel-plegable-toma border rounded p-3 mt-3">
+                    <summary>Usuarios de la toma y reparto de reconteos</summary>
+                    <div class="d-flex flex-wrap justify-content-end align-items-center gap-2">
                         <div class="d-flex flex-wrap gap-2">
                             <button id="btnAgregarUsuarioReparto" class="btn btn-outline-danger btn-sm" type="button" disabled>Agregar usuario</button>
                             <button id="btnActualizarReparto" class="btn btn-outline-secondary btn-sm" type="button">Actualizar reparto</button>
@@ -555,10 +570,17 @@
                             <tbody id="tareasReparto"></tbody></table>
                         </div>
                     </details>
-                </div>
-                <div id="panelDiferencias" class="border rounded p-3 mt-3">
-                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-                        <div class="fw-bold">Diferencias por artículo</div>
+                </details>
+                <details id="panelDiferencias" class="panel-plegable-toma border rounded p-3 mt-3">
+                    <summary>Diferencias por artículo</summary>
+                    <div class="d-flex flex-wrap justify-content-end align-items-end gap-2">
+                        <div id="filtroUsuarioDiferenciasContenedor" class="flex-grow-1" hidden>
+                            <label for="filtroUsuarioDiferencias" class="form-label small mb-1">Usuario asignado al reconteo</label>
+                            <select id="filtroUsuarioDiferencias" class="form-select form-select-sm" style="max-width:340px" disabled>
+                                <option value="">Todos los usuarios</option>
+                            </select>
+                            <div id="resumenFiltroUsuarioDiferencias" class="small text-muted mt-1" role="status"></div>
+                        </div>
                         <button id="btnDiferencias" type="button" class="btn btn-outline-danger btn-sm">Actualizar diferencias</button>
                     </div>
                     <div class="small text-muted mt-1">Totales por artículo de todas las localizaciones. Solo se muestran diferencias y cantidades pendientes; un cero real no equivale a pendiente.</div>
@@ -573,7 +595,7 @@
                             <tbody id="filasDiferencias"></tbody>
                         </table>
                     </div>
-                </div>
+                </details>
                 <div id="resumenAplicacion" class="aplicacion-resumen"></div>
                 <div id="mensajeAplicar" class="mensaje"></div>
 
@@ -642,6 +664,79 @@
     const claveUsuarioReparto=v=>String(v??'').trim().toUpperCase();
     const textoBusquedaUsuario=v=>claveUsuarioReparto(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'');
     const selecciones = new Map();
+    let filtroUsuarioDif='', secuenciaFiltroUsuarioDif=0;
+    const normalizarDif=v=>String(v??'').trim().toUpperCase();
+    const claveUbicacionDif=(articulo,localiza)=>JSON.stringify([normalizarDif(articulo),normalizarDif(localiza)]);
+    function indexarAsignacionesDif(tareas){
+        const porArticulo=new Map(), porLinea=new Map(), usuarios=new Map();
+        for(const t of tareas){
+            const usuario=normalizarDif(t.usuario), articulo=normalizarDif(t.articulo);
+            if(!usuario||!articulo)continue;
+            usuarios.set(usuario,t.usuario);
+            if(!porArticulo.has(articulo))porArticulo.set(articulo,new Set());
+            porArticulo.get(articulo).add(usuario);
+            const clave=claveUbicacionDif(articulo,t.localiza);
+            if(!porLinea.has(clave))porLinea.set(clave,new Set());
+            porLinea.get(clave).add(usuario);
+        }
+        return {porArticulo,porLinea,usuarios};
+    }
+    let indiceAsignacionesDif=indexarAsignacionesDif([]);
+    function aplicarFiltroUsuarioDif(){
+        const usuario=filtroUsuarioDif, cuerpo=porId('filasDiferencias');
+        const activo=!!usuario&&indiceAsignacionesDif.usuarios.has(usuario);
+        let visibles=0;
+        for(const tr of cuerpo.querySelectorAll('tr[data-articulo-diferencia]')){
+            const articulo=tr.dataset.articuloDiferencia;
+            const mostrar=!activo||indiceAsignacionesDif.porArticulo.get(articulo)?.has(usuario)===true;
+            tr.classList.toggle('d-none-forzada',!mostrar);
+            if(mostrar)visibles++;
+            const sub=tr.nextElementSibling;
+            if(!sub||sub.dataset.detalleArticulo!==articulo)continue;
+            sub.classList.toggle('d-none-forzada',!mostrar);
+            let lineas=0;
+            for(const linea of sub.querySelectorAll('tr[data-localizacion-diferencia]')){
+                const asignados=indiceAsignacionesDif.porLinea.get(claveUbicacionDif(articulo,linea.dataset.localizacionDiferencia));
+                const mostrarLinea=!activo||asignados?.has(usuario)===true;
+                linea.classList.toggle('d-none-forzada',!mostrarLinea);
+                const celda=linea.querySelector('[data-usuario-asignado]');
+                if(celda)celda.textContent=asignados?.size?[...asignados].join(', '):'—';
+                if(mostrarLinea)lineas++;
+            }
+            const boton=tr.querySelector('[data-ver-lineas]');
+            if(boton){
+                boton.textContent=sub.hidden?'Ver líneas ('+lineas+')':'Ocultar líneas';
+                boton.disabled=lineas===0;
+            }
+        }
+        porId('resumenFiltroUsuarioDiferencias').textContent=diferenciasListas?
+            visibles+' de '+filasActuales.length+' artículos con diferencias'+
+            (activo?' · Totales generales del artículo; detalle limitado al usuario asignado.':''):'';
+    }
+    function actualizarFiltroUsuarioDif(){
+        if(secuenciaFiltroUsuarioDif!==secuenciaConsulta){
+            filtroUsuarioDif='';secuenciaFiltroUsuarioDif=secuenciaConsulta;
+        }
+        const tareas=secuenciaReparto===secuenciaConsulta&&repartoActual?repartoActual.tareas??[]:[];
+        indiceAsignacionesDif=indexarAsignacionesDif(tareas);
+        const select=porId('filtroUsuarioDiferencias'), contenedor=porId('filtroUsuarioDiferenciasContenedor');
+        const usuarios=indiceAsignacionesDif.usuarios;
+        select.replaceChildren(new Option('Todos los usuarios',''));
+        const descripciones=new Map((repartoActual?.usuarios??[]).map(u=>[normalizarDif(u.codigo),u.descripcion]));
+        for(const [key,codigo] of [...usuarios].sort((a,b)=>a[0].localeCompare(b[0],'es',{numeric:true}))){
+            const descripcion=descripciones.get(key);
+            select.add(new Option(codigo+(descripcion&&normalizarDif(descripcion)!==key?' — '+descripcion:''),key));
+        }
+        if(repartoActual&&secuenciaReparto===secuenciaConsulta&&!usuarios.has(filtroUsuarioDif))filtroUsuarioDif='';
+        select.value=usuarios.has(filtroUsuarioDif)?filtroUsuarioDif:'';
+        select.disabled=!usuarios.size||cargandoReparto;
+        contenedor.hidden=!usuarios.size;
+        aplicarFiltroUsuarioDif();
+    }
+    porId('filtroUsuarioDiferencias').addEventListener('change',()=>{
+        filtroUsuarioDif=porId('filtroUsuarioDiferencias').value;
+        aplicarFiltroUsuarioDif();
+    });
     function puedeSeleccionar() {
         return ultimaToma?.estado === 'L' &&
             (ultimaToma?.requiereVerificacion ? ultimaToma.verificacionCargada === true : ultimaToma?.requiereConteo2 === true);
@@ -907,6 +1002,7 @@
     function renderizarDetalle(toma, recargarDiferencias = true) {
         secuenciaConsulta = Number.parseInt(toma.secuencia, 10) || 0;
         ultimaToma = toma;
+        if(secuenciaFiltroUsuarioDif!==secuenciaConsulta)actualizarFiltroUsuarioDif();
         const panelExcel=porId('panelVerificacionExcel');
         panelExcel.classList.toggle('d-none-forzada',toma.requiereVerificacion!==true || toma.estado==='A');
         actualizarBotonVerificacion();
@@ -1125,6 +1221,7 @@
             usuariosElegidosReparto.clear();seleccionRepartoModificada=false;secuenciaElegidosReparto=secuencia;
         }
         repartoActual=null;secuenciaReparto=secuencia;cargandoReparto=true;
+        actualizarFiltroUsuarioDif();
         estadoReparto();actualizarEstadoAplicacion();
         porId('usuariosReparto').replaceChildren();porId('tareasReparto').replaceChildren();porId('sinAsignarReparto').replaceChildren();
         try{
@@ -1161,7 +1258,7 @@
             porId('alertaReparto').textContent=mensaje;
             porId('alertaReparto').className=alertas.length?'alert alert-warning py-2 mt-2':'small text-muted mt-2';
         }catch(e){if(version===versionReparto&&secuencia===secuenciaConsulta)mostrarMensaje(porId('mensajeReparto'),e.message,'error');}
-        finally{if(version===versionReparto){cargandoReparto=false;estadoReparto();actualizarEstadoAplicacion();actualizarBotonVerificacion();}}
+        finally{if(version===versionReparto){cargandoReparto=false;actualizarFiltroUsuarioDif();estadoReparto();actualizarEstadoAplicacion();actualizarBotonVerificacion();}}
     }
     async function guardarReparto(generar){
         if(guardandoReparto||cargandoReparto||cargandoExcel||aplicando||eliminandoLinea||
@@ -1228,6 +1325,7 @@
     }
     function detalleLocalizaciones(fila, secuencia, tr, data) {
         const sub=document.createElement('tr');sub.hidden=true;
+        sub.dataset.detalleArticulo=normalizarDif(fila.codigo);
         const td=document.createElement('td');
         td.colSpan=4+Number(!!data.requiereConteo2)+Number(!!data.requiereVerificacion)+
             (puedeSeleccionar()?2:0)+1;
@@ -1235,14 +1333,17 @@
         const tabla=document.createElement('table');tabla.className='table table-sm align-middle mb-0';
         const head=tabla.createTHead().insertRow();
         for(const titulo of ['Localización','Conteo 1',...(data.requiereConteo2?['Conteo 2']:[]),
-            'Usuario','Batch','Acción']){
+            'Usuario original','Usuario asignado','Batch','Acción']){
             const th=document.createElement('th');th.textContent=titulo;head.append(th);
         }
         const cuerpo=tabla.createTBody();
         for(const linea of fila.localizaciones??[]){
             const row=cuerpo.insertRow();
+            row.dataset.localizacionDiferencia=linea.localiza;
             for(const valor of [linea.localiza,linea.conteo1,...(data.requiereConteo2?[linea.conteo2]:[]),
-                linea.usuario,linea.batch])row.insertCell().textContent=valor??'—';
+                linea.usuario])row.insertCell().textContent=valor??'—';
+            const asignado=row.insertCell();asignado.dataset.usuarioAsignado='1';asignado.textContent='—';
+            row.insertCell().textContent=linea.batch??'—';
             const boton=document.createElement('button');boton.type='button';
             boton.className='btn btn-outline-danger btn-sm';boton.textContent='Eliminar línea';
             boton.dataset.eliminarLinea='1';
@@ -1254,10 +1355,11 @@
         if((fila.localizaciones??[]).length){
             const boton=document.createElement('button');boton.type='button';
             boton.className='btn btn-outline-secondary btn-sm';boton.textContent='Ver líneas ('+fila.localizaciones.length+')';
+            boton.dataset.verLineas='1';
             boton.setAttribute('aria-expanded','false');
             boton.addEventListener('click',()=>{
                 sub.hidden=!sub.hidden;boton.setAttribute('aria-expanded',String(!sub.hidden));
-                boton.textContent=sub.hidden?'Ver líneas ('+fila.localizaciones.length+')':'Ocultar líneas';
+                aplicarFiltroUsuarioDif();
             });
             accion.append(boton);
         }else accion.textContent='Sin conteo físico';
@@ -1282,7 +1384,7 @@
             const seleccionar=puedeSeleccionar();
             const fragmento=document.createDocumentFragment();
             for(const fila of filasActuales) {
-                const tr=document.createElement('tr');
+                const tr=document.createElement('tr');tr.dataset.articuloDiferencia=normalizarDif(fila.codigo);
                 const cantidades=[fila.conteo1,fila.conteo2,fila.verificacion];
                 const visibles=[true,data.requiereConteo2,data.requiereVerificacion];
                 for(const valor of [fila.codigo,fila.descripcion,fila.medida]) {
@@ -1332,7 +1434,7 @@
                 if(sub)fragmento.append(sub);
             }
             cuerpo.replaceChildren(fragmento);
-            diferenciasListas=true;actualizarEstadoAplicacion();
+            diferenciasListas=true;aplicarFiltroUsuarioDif();actualizarEstadoAplicacion();
             const n=filasActuales.length;
             mostrarMensaje(aviso,n+' artículos con diferencias de '+(data.totalArticulos??0)+
                 (data.requiereVerificacion&&!data.verificacionCargada?' · Verificación Excel pendiente.':''),n?'info':'ok');
