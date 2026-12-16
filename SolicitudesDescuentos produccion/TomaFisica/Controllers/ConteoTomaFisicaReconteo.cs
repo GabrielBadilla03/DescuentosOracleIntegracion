@@ -97,6 +97,12 @@ public partial class ConteoTomaFisicaController
                 x.COD_ARTICULO.Trim().ToUpper()==codigo&&x.LOCALIZA.Trim().ToUpper()==loc&&
                 x.USUARIO.Trim().ToUpper()==user&&(x.MODO=="1"||x.MODO=="2"),ct))
                 return Conflict(new {ok=false,mensaje="No puede recontar una línea que ya registró."});
+            var previos=await _context.Set<INV_TOMA_DIF_ASIG>().AsNoTracking()
+                .Where(x=>x.SECUENCIA==op.Secuencia&&x.COD_LOTE==tarea.COD_LOTE&&
+                    x.COD_ARTICULO.Trim().ToUpper()==codigo&&x.FECHA_CONTEO.HasValue&&
+                    x.COD_USUARIO.Trim().ToUpper()==user).ToListAsync(ct);
+            if(previos.Any(x=>Normalizar(x.LOCALIZA_RESULTADO??x.LOCALIZA)==loc))
+                return Conflict(new {ok=false,mensaje="No puede repetir una línea que ya contó en otra ronda."});
             if(tarea.MODO=="2"&&!detalle.CONTEO1.HasValue)
                 return Conflict(new {ok=false,mensaje="Primero debe completarse Conteo 1."});
             var anterior=tarea.MODO=="1"?detalle.CONTEO1:detalle.CONTEO2;

@@ -50,14 +50,17 @@ public partial class CrearTomaFisicaController
         var candidatos = new List<CandidatoReconteo>();
         var articulosFisicos=filas.Where(x=>EsFilaFisica(x.LOCALIZA,x.CONTEO1,x.CONTEO2))
             .Select(x=>Normalizar(x.COD_ARTICULO)).ToHashSet();
+        var auxiliaresPorArticulo=filas.Where(x=>!EsFilaFisica(x.LOCALIZA,x.CONTEO1,x.CONTEO2)&&x.CONTEO3.HasValue)
+            .GroupBy(x=>Normalizar(x.COD_ARTICULO))
+            .ToDictionary(g=>g.Key,g=>g.OrderBy(x=>x.LOCALIZA,StringComparer.Ordinal).First());
         int sinUbicacion = 0, sinAutor = 0;
         foreach (var d in filas)
         {
             var fisica = EsFilaFisica(d.LOCALIZA,d.CONTEO1,d.CONTEO2);
             // Solo un encargo de búsqueda por artículo sin detalle físico.
-            if (!fisica && (articulosFisicos.Contains(Normalizar(d.COD_ARTICULO)) || !d.CONTEO3.HasValue ||
-                !ReferenceEquals(d,filas.Where(x=>Normalizar(x.COD_ARTICULO)==Normalizar(d.COD_ARTICULO) && x.CONTEO3.HasValue)
-                    .OrderBy(x=>x.LOCALIZA,StringComparer.Ordinal).First()))) continue;
+            if (!fisica && (articulosFisicos.Contains(Normalizar(d.COD_ARTICULO)) ||
+                !auxiliaresPorArticulo.TryGetValue(Normalizar(d.COD_ARTICULO),out var auxiliar) ||
+                !ReferenceEquals(d,auxiliar))) continue;
             var sinLocalizacion = !fisica;
             if(sinLocalizacion) sinUbicacion++;
             // No simular T2 con la misma lectura: T1 pendiente tiene prioridad.

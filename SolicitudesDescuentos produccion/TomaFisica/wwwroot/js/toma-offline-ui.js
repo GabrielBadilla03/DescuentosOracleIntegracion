@@ -489,14 +489,16 @@
     function mostrarReconteosAsignados(lista,localiza,codigo){
         const tareas=ordenarReconteos(snapshot.asignaciones||[]);
         const ops=new Map(filas.filter(x=>x.tipoOperacion==='RECONTEO').map(x=>[x.idAsignacion,x]));
-        const visibles=tareas.filter(t=>(!localiza||upper(t.localiza)===localiza)&&(!codigo||upper(t.articulo)===codigo));
+        const visibles=tareas.filter(t=>(!localiza||upper(ops.get(t.idAsignacion)?.localiza??t.localiza)===localiza)&&(!codigo||upper(t.articulo)===codigo));
         $('tituloResultadoLocal').textContent=tareas.filter(x=>x.completa||ops.get(x.idAsignacion)?.estado==='sincronizado').length+
             ' / '+tareas.length+' reconteos confirmados · '+visibles.length+' resultados';
         mensaje('mensajeConsultaLocal','Reconteo ciego: digite cajas, confirme la cantidad final y presione Enter para guardar. Ordenado por localización.','ok');
         for(const tarea of visibles){
             const op=ops.get(tarea.idAsignacion), completa=tarea.completa||op?.estado==='sincronizado';
             const item=document.createElement('div');item.className='consulta-item';
-            const loc=document.createElement('strong');loc.textContent=tarea.requiereLocalizacion?'Sin localizar — buscar artículo':'Localización: '+tarea.localiza;
+            const loc=document.createElement('strong');loc.textContent=tarea.requiereLocalizacion?
+                (op?.localiza?'Localización encontrada: '+op.localiza:'Sin localizar — buscar artículo'):
+                'Localización: '+tarea.localiza;
             const art=document.createElement('div');art.className='consulta-articulo';art.textContent=tarea.articulo;
             const desc=document.createElement('div');desc.textContent=articulos.get(upper(tarea.articulo))?.descripcion||'';
             item.append(loc,art,desc);
@@ -565,6 +567,7 @@
                         if(!cantidadValida(cantidad)||Number(cantidad)>=10000000000)throw new Error('Cantidad final inválida.');
                     }catch(e){nota.textContent=e.message;return;}
                     guardandoFila=true;guardandoLocal=true;boton.disabled=true;entrada.readOnly=true;cajas.readOnly=true;
+                    if(ubicacion)ubicacion.readOnly=true;
                     try{
                         await DB.guardarReconteo(clave,tarea.idAsignacion,cantidad,cantidadCajas,locEncontrada);
                         // Actualiza el listado solo tras confirmar la escritura en IndexedDB.
@@ -579,7 +582,7 @@
                             if(destino) enfocarReconteo([...lista.querySelectorAll('input[data-reconteo-localiza]')].find(c=>c.dataset.reconteoLocaliza===destino.dataset.reconteoCajas)||destino);
                         }
                     }catch(e){nota.textContent=e.message;entrada.focus();}
-                    finally{guardandoFila=false;guardandoLocal=false;boton.disabled=!!bloqueado;entrada.readOnly=false;cajas.readOnly=false;}
+                    finally{guardandoFila=false;guardandoLocal=false;boton.disabled=!!bloqueado;entrada.readOnly=false;cajas.readOnly=false;if(ubicacion)ubicacion.readOnly=false;}
                 };
                 // El submit cubre el botón y la acción IME del teclado Android.
                 // Enter físico también entra por la misma rutina, una sola vez.
