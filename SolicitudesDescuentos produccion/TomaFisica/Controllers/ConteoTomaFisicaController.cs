@@ -15,6 +15,17 @@ public partial class ConteoTomaFisicaController : Controller
 {
     private const string LotePredeterminado = "001";
     private bool EsAdministradorConteoWeb => User.HasClaim("TomaFisicaGrupo", "AM");
+
+    private Task<bool> TieneReconteoPendienteLineaAsync(int secuencia, string localiza, string articulo, CancellationToken ct) =>
+        _context.Set<INV_TOMA_DIF_ASIG>().AsNoTracking().AnyAsync(x =>
+            x.SECUENCIA == secuencia && x.COD_LOTE == LotePredeterminado &&
+            x.COD_ARTICULO.Trim().ToUpper() == articulo &&
+            x.LOCALIZA.Trim().ToUpper() == localiza && !x.FECHA_CONTEO.HasValue, ct);
+
+    private Task<bool> TieneRepartoAsync(int secuencia, CancellationToken ct) =>
+        _context.Set<INV_TOMA_DIF_ASIG>().AsNoTracking().AnyAsync(x => x.SECUENCIA == secuencia, ct);
+
+    private const string MensajeReconteoPendiente = "Este artículo en esta localización tiene un reconteo pendiente de sincronizar. No se puede ajustar hasta que se complete.";
     private readonly TomaFisDbContext _context;
     private readonly IConfiguration _configuration;
 
@@ -179,8 +190,16 @@ public partial class ConteoTomaFisicaController : Controller
         if (conteoActual.HasValue && !EsAdministradorConteoWeb)
             return Conflict(new { ok = false, codigo = "CONTEO_EXISTENTE",
                 mensaje = "Ya existe un conteo de este artículo en esta localización y etapa. No se puede guardar nuevamente." });
+        if (EsAdministradorConteoWeb &&
+            await TieneReconteoPendienteLineaAsync(secuencia, localizaKey, articulo.CodigoNormalizado, cancellationToken))
+            return Conflict(new { ok = false, codigo = "RECONTEO_PENDIENTE", mensaje = MensajeReconteoPendiente });
+
         var puedeReemplazar = conteoActual.HasValue && EsAdministradorConteoWeb &&
             (validacion.Modo is "1" or "2");
+        if (EsAdministradorConteoWeb && !puedeReemplazar &&
+            await TieneRepartoAsync(secuencia, cancellationToken))
+            return Conflict(new { ok = false, codigo = "CONTEO_NO_EXISTENTE",
+                mensaje = "No hay una cantidad registrada en esta etapa y localización para ajustar. El reparto solo permite modificar conteos físicos existentes." });
         return Json(new { ok = true, codigoArticulo = articulo.Codigo, descripcion = articulo.Descripcion,
             medida = articulo.Medida, multiploCaja = articulo.MultiploCaja, requiereBatch = false,
              cantidadEscaneada = interpretacion.Cantidad,
@@ -256,6 +275,12 @@ public partial class ConteoTomaFisicaController : Controller
             {
                 "1" => detalle?.CONTEO1, "2" => detalle?.CONTEO2, _ => detalle?.CONTEO3
             };
+            // Comprobar de nuevo bajo el bloqueo de la toma, que también usa
+            // la sincronización de reconteos. Una asignación completada no bloquea.
+            if (EsAdministradorConteoWeb &&
+                await TieneReconteoPendienteLineaAsync(secuencia, localizaKey, articulo.CodigoNormalizado, cancellationToken))
+                return Conflict(new { ok = false, codigo = "RECONTEO_PENDIENTE", mensaje = MensajeReconteoPendiente });
+
             if (actual.HasValue)
             {
                 if (!EsAdministradorConteoWeb || modoKey is not ("1" or "2"))
@@ -268,15 +293,6 @@ public partial class ConteoTomaFisicaController : Controller
                 if (!TryParseCantidad(cantidadAnterior, out var anterior) || anterior != actual.Value)
                     return Conflict(new { ok = false, codigo = "CONTEO_CAMBIO",
                         mensaje = "La cantidad registrada cambió. Vuelva a consultar el artículo y confirme nuevamente." });
-
-                // Un ajuste manual no debe invalidar el snapshot de un reconteo
-                // que está asignado y aún puede estar en un equipo sin conexión.
-                if (await _context.Set<INV_TOMA_DIF_ASIG>().AsNoTracking().AnyAsync(x =>
-                    x.SECUENCIA == secuencia && x.COD_LOTE == LotePredeterminado &&
-                    x.COD_ARTICULO.Trim().ToUpper() == articulo.CodigoNormalizado &&
-                    x.LOCALIZA.Trim().ToUpper() == localizaKey && !x.FECHA_CONTEO.HasValue,
-                    cancellationToken))
-                    return Conflict(new { ok = false, mensaje = "Esta línea tiene un reconteo asignado pendiente. Complete o resuelva esa asignación antes de ajustar el conteo." });
 
                 // Reemplazar solo la etapa elegida: conservar autor original,
                 // verificación, batch, origen, costo y existencia definitiva.
@@ -296,9 +312,9 @@ public partial class ConteoTomaFisicaController : Controller
             if (confirmarReemplazo)
                 return Conflict(new { ok = false, codigo = "CONTEO_CAMBIO",
                     mensaje = "El conteo que iba a reemplazar ya no existe. Vuelva a consultar el artículo." });
-            if (EsAdministradorConteoWeb && await _context.Set<INV_TOMA_DIF_ASIG>().AsNoTracking()
-                    .AnyAsync(x => x.SECUENCIA == secuencia, cancellationToken))
-                return Conflict(new { ok = false, mensaje = "La toma ya tiene reparto. Solo se permiten ajustes a cantidades existentes desde esta captura." });
+            if (EsAdministradorConteoWeb && await TieneRepartoAsync(secuencia, cancellationToken))
+                return Conflict(new { ok = false, codigo = "CONTEO_NO_EXISTENTE",
+                    mensaje = "No hay una cantidad registrada en esta etapa y localización para ajustar. El reparto solo permite modificar conteos físicos existentes." });
 
             // En etapas posteriores se conservan los datos registrados en Conteo 1
             // cuando no se envia un nuevo origen o batch.
@@ -375,10 +391,11 @@ public partial class ConteoTomaFisicaController : Controller
         string? codigo, CancellationToken cancellationToken)
     {
 
-        var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken);
+        var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken, permitirReconteo: EsAdministradorConteoWeb);
         if (!validacion.Ok)
             return BadRequest(new { ok = false, mensaje = validacion.Mensaje });
         var toma = validacion.Toma!;
+        var tieneReparto = await TieneRepartoAsync(secuencia, cancellationToken);
         var localizaKey = Normalizar(localiza);
         var codigoEntrada = (codigo ?? "").Trim();
          if (localizaKey.Length > 0)
@@ -456,7 +473,8 @@ public partial class ConteoTomaFisicaController : Controller
                 descripcion = descripcion ?? "", conteo1 = x.CONTEO1, conteo2 = x.CONTEO2,
                 conteo3 = x.CONTEO3, conteoActual = actual, origen = x.ORIGEN,
                 desOrigen = desOrigen ?? "", batch = (x.BATCH ?? "").Trim(),
-                fechaLote = x.FECHALOTE, puedeEliminar = EsAdministradorConteoWeb && actual.HasValue };
+                fechaLote = x.FECHALOTE, puedeEditar = !tieneReparto,
+                puedeEliminar = EsAdministradorConteoWeb && !tieneReparto && actual.HasValue };
         }).ToList();
         return Json(new { ok = true, modo = validacion.Modo, cantidad = filas.Count, limitado, filas });
     }
@@ -637,8 +655,7 @@ public partial class ConteoTomaFisicaController : Controller
             return TomaValidacionResult.Fallo("Esta toma no admite Conteo 2.");
         if (modoKey == "3")
             return TomaValidacionResult.Fallo("La verificación se carga por Excel en Crear / Aplicar toma física.");
-        if (!permitirReconteo && await _context.Set<INV_TOMA_DIF_ASIG>().AnyAsync(x =>
-                x.SECUENCIA == secuencia, ct))
+        if (!permitirReconteo && await TieneRepartoAsync(secuencia, ct))
             return TomaValidacionResult.Fallo("Esta toma tiene un reparto de reconteos. Descargue sus diferencias asignadas en la aplicación.");
         return TomaValidacionResult.Exito(toma, bodega, modoKey);
     }

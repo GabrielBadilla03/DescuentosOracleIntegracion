@@ -649,7 +649,7 @@
             eliminar.textContent = modo === '1' ? 'Eliminar C1' : modo === '2' ? 'Eliminar C2' : 'Eliminar Verif.';
             eliminar.disabled = fila.puedeEliminar !== true;
             eliminar.addEventListener('click', () => eliminarConteo(fila));
-            botones.append(editar);
+            if(fila.puedeEditar!==false)botones.append(editar);
             if(fila.puedeEliminar===true)botones.append(eliminar);
             cabecera.append(loc, art, botones);
             const descripcion = document.createElement('div'); descripcion.className = 'consulta-descripcion';
