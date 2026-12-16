@@ -58,11 +58,21 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
 
     private static string CodigoExportado(string codigo) => CodigoExcel(codigo).PadLeft(9, '0');
 
+    private static string CodigoExportadoFinal(string codigo, string? tipoInventario)
+    {
+        var valor = Normalizar(codigo);
+        if (Normalizar(tipoInventario) != "PRODUCTO TERMINADO")
+            return valor.PadLeft(9, '0');
+        // No duplicar el guion cuando ya está inmediatamente después del prefijo.
+        if (valor.Length <= 2 || valor[2] == '-') return valor;
+        return valor.Insert(2, "-");
+    }
+
     private sealed record FilaExcel(string Codigo, decimal Cantidad, string Referencia);
-    private sealed record ArticuloExcel(string Codigo, string Descripcion, string Medida);
+    private sealed record ArticuloExcel(string Codigo, string Descripcion, string Medida, string TipoInventario);
     private sealed record ComparacionExcel(string Codigo, string Descripcion, string Medida,
         decimal? Conteo1, decimal? Conteo2, decimal? Verificacion, decimal? CantidadFinal, bool Diferente,
-        List<LineaDiferencia> Localizaciones);
+        List<LineaDiferencia> Localizaciones, string TipoInventario);
 
     private static List<FilaExcel> LeerVerificacion(IReadOnlyList<IFormFile> archivos, CancellationToken ct)
     {
@@ -165,9 +175,9 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
     private async Task<List<ArticuloExcel>> CatalogoExcelAsync(CancellationToken ct)
     {
         var datos = await _context.INV_ARTICULOs.AsNoTracking()
-            .Select(x => new { x.COD_ARTICULO, x.DESCRIPCION, x.MEDIDA }).ToListAsync(ct);
+            .Select(x => new { x.COD_ARTICULO, x.DESCRIPCION, x.MEDIDA, x.TIPOINVENTARIO }).ToListAsync(ct);
         return datos.Select(x => new ArticuloExcel(Normalizar(x.COD_ARTICULO),
-            (x.DESCRIPCION ?? "").Trim(), (x.MEDIDA ?? "").Trim())).ToList();
+            (x.DESCRIPCION ?? "").Trim(), (x.MEDIDA ?? "").Trim(), Normalizar(x.TIPOINVENTARIO))).ToList();
     }
 
     [HttpPost]
@@ -357,7 +367,7 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
                 c1,c2,c3,Normalizar(toma.ESTADO) == "A" ? totalesFinales[g.Key] : null,diferencia,
                 diferencia && Normalizar(toma.ESTADO) == "L"
                     ? fisicos.OrderBy(x => x.LOCALIZA, StringComparer.Ordinal).Select(CrearLineaDiferencia).ToList()
-                    : new List<LineaDiferencia>());
+                    : new List<LineaDiferencia>(), articulo?.TipoInventario ?? "");
         }).ToList();
     }
 
@@ -488,7 +498,8 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
         {
             var cantidad = modo switch { "1" => fila.Conteo1, "2" => fila.Conteo2, "3" => fila.Verificacion, _ => fila.CantidadFinal };
             if (!cantidad.HasValue) continue;
-            hoja.Cell(i,1).Value=CodigoExportado(fila.Codigo);
+            hoja.Cell(i,1).Value=modo == "4"
+                ? CodigoExportadoFinal(fila.Codigo, fila.TipoInventario) : CodigoExportado(fila.Codigo);
             hoja.Cell(i,2).Value=fila.Descripcion;
             hoja.Cell(i,3).Value=(double)cantidad.Value;
             hoja.Cell(i,4).Value=fila.Medida;

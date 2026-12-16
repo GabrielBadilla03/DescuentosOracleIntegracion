@@ -219,6 +219,7 @@
     const botonesModo = [...document.querySelectorAll('[data-modo]')];
     let modo = '1', secuencia = 0, articuloResuelto = '', guardando = false, totalGuardados = 0;
     let temporizadorAutoGuardar = null, escaneandoCamara = false;
+    let cantidadAnteriorReemplazo = null;
     let origenesDisponibles = [];
     let localizacionConfirmada = '', validacionEnCurso = null, numeroSolicitudLoc = 0;
     let versionToma = 0, multiploCaja = null;
@@ -263,7 +264,7 @@
         temporizadorAutoGuardar = null;
         $('labelBatch').textContent = 'Batch (opcional)';
         batch.required = false;
-        articuloResuelto = '';
+        articuloResuelto = ''; cantidadAnteriorReemplazo = null;
         codigo.value = ''; cantidad.value = ''; cantidadFinal.value = ''; batch.value = '';
         $('descripcionArticulo').textContent = 'Escanee un artículo o código de barras.';
         $('descripcionArticulo').classList.add('text-muted');
@@ -425,6 +426,7 @@
         }
         const tomaActual = secuencia, modoActual = modo, loc = localiza.value.trim().toUpperCase();
         codigo.disabled = true;
+        cantidadAnteriorReemplazo = null;
         mensaje(mensajeCaptura, 'Validando artículo...', 'info');
         try {
             const respuesta = await fetch(`${urlResolverArticulo}?${params({secuencia:tomaActual,modo:modoActual,localiza:loc,codigo:cod})}`,
@@ -448,18 +450,23 @@
             $('labelBatch').textContent = 'Batch (opcional)';
             batch.required = false;
             meta.push('Batch opcional');
-            if (data.conteoActual !== null && data.conteoActual !== undefined)
-                throw new Error(`Ya existe un conteo confirmado (${data.conteoActual}). Se conserva el primero.`);
+            if (data.conteoActual !== null && data.conteoActual !== undefined) {
+                if (data.puedeReemplazar !== true || data.cantidadAnterior == null)
+                    throw new Error('Ya existe un conteo de este artículo en esta localización. No se puede guardar nuevamente.');
+                cantidadAnteriorReemplazo = String(data.cantidadAnterior);
+                meta.push('Cantidad registrada: '+cantidadAnteriorReemplazo+' · Reemplazo con confirmación');
+            }
             // Origen fijo 18.
             $('metaArticulo').textContent = meta.join(' · ');
-            cantidad.value = data.cantidadEscaneada ?? data.conteoActual ?? '';
+            cantidad.value = data.cantidadEscaneada ?? '';
             cantidadFinal.value = '';
             batch.value = data.batch ?? '';
-            mensaje(mensajeCaptura, 'Artículo válido.', 'ok');
+            mensaje(mensajeCaptura, cantidadAnteriorReemplazo!==null?
+                'Artículo válido. Al guardar se solicitará confirmar el reemplazo.':'Artículo válido.', 'ok');
             codigo.disabled=false; cantidad.focus(); cantidad.select();
             return true;
         } catch(error) {
-            articuloResuelto = '';
+            articuloResuelto = ''; cantidadAnteriorReemplazo = null;
             mensaje(mensajeCaptura, error.message, 'error');
             codigo.disabled=false; codigo.focus(); codigo.select();
             return false;
@@ -518,23 +525,41 @@
         if (temporizadorAutoGuardar) clearTimeout(temporizadorAutoGuardar);
         temporizadorAutoGuardar = null;
         const tomaActual = secuencia, modoActual = modo;
+        if (guardando) return;
         guardando = true; $('btnGuardar').disabled = true;
+        const anterior = cantidadAnteriorReemplazo;
+        if (anterior !== null && !window.confirm('¿Reemplazar '+nombreModo()+' de '+articuloResuelto+
+            ' en '+localiza.value.trim().toUpperCase()+'?\nCantidad actual: '+anterior+
+            '\nNueva cantidad: '+cantidadFinal.value.trim()+' unidades.')) {
+            guardando=false; $('btnGuardar').disabled=false;
+            mensaje(mensajeCaptura,'Reemplazo cancelado. No se guardó ningún cambio.','info');
+            return;
+        }
         mensaje(mensajeCaptura, 'Guardando conteo...', 'info');
         const body = new FormData();
         for (const [k,v] of Object.entries({__RequestVerificationToken:token, secuencia, modo,
             localiza:localiza.value.trim().toUpperCase(), codigo:codigo.value.trim(),
             cantidad:cantidadFinal.value.trim(), origen:'18', batch:batch.value.trim().toUpperCase()}))
             body.append(k, v);
+        if(anterior!==null){
+            body.append('confirmarReemplazo','true');body.append('cantidadAnterior',anterior);
+        }
         try {
             const respuesta = await fetch(urlGuardarConteo, {method:'POST',body,headers:{Accept:'application/json'}});
             const data = await leerJson(respuesta);
-            if (!respuesta.ok || data?.ok !== true) throw new Error(errorServidor(data, 'No se pudo guardar el conteo.'));
+            if (!respuesta.ok || data?.ok !== true) {
+                if(data?.codigo==='CONTEO_CAMBIO'||data?.codigo==='CONFIRMAR_REEMPLAZO'){
+                    articuloResuelto='';cantidadAnteriorReemplazo=null;
+                    throw new Error('La cantidad registrada cambió o ya existe. Valide nuevamente el artículo antes de guardar.');
+                }
+                throw new Error(errorServidor(data, 'No se pudo guardar el conteo.'));
+            }
             if (secuencia !== tomaActual || modo !== modoActual) return;
             totalGuardados++;
             $('contadorGuardados').textContent = `Guardados: ${totalGuardados}`;
             agregarUltimo(data);
             mensaje(mensajeCaptura, `${data.mensaje ?? 'Conteo guardado.'} ${data.codigoArticulo ?? ''} = ${data.cantidad ?? ''}`, 'ok');
-            articuloResuelto = '';
+            articuloResuelto = ''; cantidadAnteriorReemplazo = null;
             codigo.value = ''; cantidad.value = ''; cantidadFinal.value = ''; batch.value = '';
             $('descripcionArticulo').textContent = 'Escanee un artículo o código de barras.';
             $('descripcionArticulo').classList.add('text-muted');
@@ -624,7 +649,9 @@
             eliminar.textContent = modo === '1' ? 'Eliminar C1' : modo === '2' ? 'Eliminar C2' : 'Eliminar Verif.';
             eliminar.disabled = fila.puedeEliminar !== true;
             eliminar.addEventListener('click', () => eliminarConteo(fila));
-            botones.append(editar, eliminar); cabecera.append(loc, art, botones);
+            botones.append(editar);
+            if(fila.puedeEliminar===true)botones.append(eliminar);
+            cabecera.append(loc, art, botones);
             const descripcion = document.createElement('div'); descripcion.className = 'consulta-descripcion';
             descripcion.textContent = fila.descripcion || '-';
             const conteos = document.createElement('div'); conteos.className = 'consulta-conteos';
@@ -751,7 +778,7 @@
         if (temporizadorAutoGuardar) clearTimeout(temporizadorAutoGuardar);
         temporizadorAutoGuardar = null;
         codigo.value=codigo.value.toUpperCase();
-        articuloResuelto = ''; multiploCaja=null; cantidad.value=''; cantidadFinal.value=''; batch.value='';
+        articuloResuelto = ''; cantidadAnteriorReemplazo=null; multiploCaja=null; cantidad.value=''; cantidadFinal.value=''; batch.value='';
         $('descripcionArticulo').textContent = 'Escanee un artículo o código de barras.';
         $('descripcionArticulo').classList.add('text-muted');
         $('metaArticulo').textContent = '';

@@ -44,7 +44,7 @@ public partial class CrearTomaFisicaController
             if (!fila.Diferente && !revisados.Contains(fila.Codigo) && (!difT1.HasValue || difT1.Value == 0m) &&
                 (!difFinal.HasValue || difFinal.Value == 0m)) continue;
             var c = 1;
-            hoja.Cell(i,c++).Value = CodigoExportado(fila.Codigo);
+            hoja.Cell(i,c++).Value = CodigoExportadoFinal(fila.Codigo, fila.TipoInventario);
             hoja.Cell(i,c++).Value = fila.Descripcion;
             void Cantidad(decimal? cantidad, bool diferencia = false)
             {
@@ -72,9 +72,12 @@ public partial class CrearTomaFisicaController
         notas.Cell(3,1).Value = "Diferencias con signo: cantidad menos referencia. Positivo = mayor, negativo = menor.";
         notas.Cell(4,1).Value = "Referencia: Excel si aplica; si no, T2 o T1. Sin referencia, celda vacía.";
         notas.Cell(5,1).Value = "Incluye diferencias vigentes y artículos con reconteos asignados completados.";
+        notas.Cell(6,1).Value = "Código: PRODUCTO TERMINADO con guion tras los dos primeros caracteres; otros tipos con ceros iniciales hasta mínimo 9 caracteres.";
         notas.Column(1).Width = 110;
         if(tareas.Count>0)
         {
+            var tiposArticulo = (await CatalogoExcelAsync(ct)).GroupBy(x=>x.Codigo)
+                .ToDictionary(g=>g.Key,g=>g.First().TipoInventario);
             var auditoria=libro.Worksheets.Add("Reconteos");
             var titulos=new List<string>{"CODIGO","LOCALIZACION","USUARIO ORIGINAL","USUARIO RECONTEO","ETAPA","T1 ANTES"};
             if(usa2)titulos.Add("T2 ANTES");
@@ -88,7 +91,8 @@ public partial class CrearTomaFisicaController
             foreach(var t in tareas)
             {
                 int c=1;
-                auditoria.Cell(r,c++).Value=CodigoExportado(t.COD_ARTICULO);
+                tiposArticulo.TryGetValue(Normalizar(t.COD_ARTICULO),out var tipoArticulo);
+                auditoria.Cell(r,c++).Value=CodigoExportadoFinal(t.COD_ARTICULO,tipoArticulo);
                 auditoria.Cell(r,c++).Value=t.LOCALIZA;
                 auditoria.Cell(r,c++).Value=t.USUARIO_ORIGINAL??"";
                 auditoria.Cell(r,c++).Value=t.COD_USUARIO;

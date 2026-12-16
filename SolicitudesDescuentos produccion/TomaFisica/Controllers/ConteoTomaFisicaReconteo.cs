@@ -100,14 +100,14 @@ public partial class ConteoTomaFisicaController
     }
 
     private async Task AuditarConteoWebAsync(int secuencia,string modo,string localiza,string codigo,
-        string usuario,decimal cantidad,CancellationToken ct)
+        string usuario,decimal cantidad,CancellationToken ct, decimal? cantidadAnterior = null)
     {
         var tx=_context.Database.CurrentTransaction??throw new InvalidOperationException("Falta transacción.");
         await using var cmd=(OracleCommand)_context.Database.GetDbConnection().CreateCommand();
         cmd.BindByName=true;cmd.Transaction=(OracleTransaction)tx.GetDbTransaction();
         cmd.CommandText=@"INSERT INTO TOMAFIS.INV_OFFLINE_SYNC
-(ID_OPERACION,USUARIO,COD_CIA,COD_SUCURSAL,SECUENCIA,MODO,LOCALIZA,COD_ARTICULO,CANTIDAD,FECHA_ENVIO,TIPO_OPERACION)
-VALUES (:id,:usuario,:cia,:sucursal,:secuencia,:modo,:localiza,:articulo,:cantidad,SYSDATE,'CONTEO')";
+(ID_OPERACION,USUARIO,COD_CIA,COD_SUCURSAL,SECUENCIA,MODO,LOCALIZA,COD_ARTICULO,CANTIDAD,FECHA_ENVIO,TIPO_OPERACION,CANTIDAD_ANTERIOR)
+VALUES (:id,:usuario,:cia,:sucursal,:secuencia,:modo,:localiza,:articulo,:cantidad,SYSDATE,:tipo,:anterior)";
         cmd.Parameters.Add("id",OracleDbType.Varchar2).Value=Guid.NewGuid().ToString("D");
         cmd.Parameters.Add("usuario",OracleDbType.Varchar2).Value=usuario;
         cmd.Parameters.Add("cia",OracleDbType.Varchar2).Value=ObtenerCodCia();
@@ -117,6 +117,8 @@ VALUES (:id,:usuario,:cia,:sucursal,:secuencia,:modo,:localiza,:articulo,:cantid
         cmd.Parameters.Add("localiza",OracleDbType.Varchar2).Value=localiza;
         cmd.Parameters.Add("articulo",OracleDbType.Varchar2).Value=codigo;
         cmd.Parameters.Add("cantidad",OracleDbType.Decimal).Value=cantidad;
+        cmd.Parameters.Add("tipo",OracleDbType.Varchar2).Value=cantidadAnterior.HasValue?"CORRECCION":"CONTEO";
+        cmd.Parameters.Add("anterior",OracleDbType.Decimal).Value=cantidadAnterior.HasValue?(object)cantidadAnterior.Value:DBNull.Value;
         await cmd.ExecuteNonQueryAsync(ct);
     }
 }
