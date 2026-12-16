@@ -16,11 +16,11 @@ public partial class ConteoTomaFisicaController : Controller
     private const string LotePredeterminado = "001";
     private bool EsAdministradorConteoWeb => User.HasClaim("TomaFisicaGrupo", "AM");
 
-    private Task<bool> TieneReconteoPendienteLineaAsync(int secuencia, string localiza, string articulo, CancellationToken ct) =>
-        _context.Set<INV_TOMA_DIF_ASIG>().AsNoTracking().AnyAsync(x =>
+    private IQueryable<INV_TOMA_DIF_ASIG> ReconteoPendienteLinea(int secuencia, string localiza, string articulo) =>
+        _context.Set<INV_TOMA_DIF_ASIG>().Where(x =>
             x.SECUENCIA == secuencia && x.COD_LOTE == LotePredeterminado &&
             x.COD_ARTICULO.Trim().ToUpper() == articulo &&
-            x.LOCALIZA.Trim().ToUpper() == localiza && !x.FECHA_CONTEO.HasValue, ct);
+            x.LOCALIZA.Trim().ToUpper() == localiza && !x.FECHA_CONTEO.HasValue);
 
     private Task<bool> TieneRepartoAsync(int secuencia, CancellationToken ct) =>
         _context.Set<INV_TOMA_DIF_ASIG>().AsNoTracking().AnyAsync(x => x.SECUENCIA == secuencia, ct);
@@ -202,20 +202,22 @@ public partial class ConteoTomaFisicaController : Controller
         if (conteoActual.HasValue && !EsAdministradorConteoWeb)
             return Conflict(new { ok = false, codigo = "CONTEO_EXISTENTE",
                 mensaje = "Ya existe un conteo de este artículo en esta localización y etapa. No se puede guardar nuevamente." });
-        if (EsAdministradorConteoWeb &&
-            await TieneReconteoPendienteLineaAsync(secuencia, localizaKey, articulo.CodigoNormalizado, cancellationToken))
+        var pendiente = EsAdministradorConteoWeb
+            ? await ReconteoPendienteLinea(secuencia, localizaKey, articulo.CodigoNormalizado)
+                .AsNoTracking().SingleOrDefaultAsync(cancellationToken)
+            : null;
+        // Un AM puede completar una etapa faltante incluso si ya fue repartida.
+        // No se permite reemplazar una cantidad que otro usuario está recontando.
+        if (pendiente != null && (conteoActual.HasValue || pendiente.MODO != validacion.Modo ||
+            (RequiereLocalizar(pendiente) && localizaKey == "999")))
             return Conflict(new { ok = false, codigo = "RECONTEO_PENDIENTE", mensaje = MensajeReconteoPendiente });
 
         var puedeReemplazar = conteoActual.HasValue && EsAdministradorConteoWeb &&
             (validacion.Modo is "1" or "2");
-        if (EsAdministradorConteoWeb && !puedeReemplazar &&
-            await TieneRepartoAsync(secuencia, cancellationToken))
-            return Conflict(new { ok = false, codigo = "CONTEO_NO_EXISTENTE",
-                mensaje = "No hay una cantidad registrada en esta etapa y localización para ajustar. El reparto solo permite modificar conteos físicos existentes." });
         return Json(new { ok = true, codigoArticulo = articulo.Codigo, descripcion = articulo.Descripcion,
             medida = articulo.Medida, multiploCaja = articulo.MultiploCaja, requiereBatch = false,
              cantidadEscaneada = interpretacion.Cantidad,
-            existeDetalle = detalle != null, conteoActual, puedeReemplazar,
+            existeDetalle = detalle != null, conteoActual, puedeReemplazar, asignacionPendiente = pendiente != null,
             cantidadAnterior = puedeReemplazar ? conteoActual!.Value.ToString(CultureInfo.InvariantCulture) : null,
             conteo1 = detalle?.CONTEO1, conteo2 = detalle?.CONTEO2, conteo3 = detalle?.CONTEO3,
             origen = detalle?.ORIGEN, desOrigen, batch = (detalle?.BATCH ?? "").Trim(),
@@ -226,7 +228,8 @@ public partial class ConteoTomaFisicaController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> GuardarConteo(int secuencia, string? modo, string? localiza,
         string? codigo, string? cantidad, string? origen, string? batch, CancellationToken cancellationToken,
-        bool confirmarReemplazo = false, string? cantidadAnterior = null)
+        bool confirmarReemplazo = false, string? cantidadAnterior = null,
+        string? cajas = null, string? unidadesSueltas = null, bool confirmarAsignacion = false)
     {
         var usuario = User.FindFirst(ClaimTypes.NameIdentifier)?.Value?.Trim();
         if (string.IsNullOrWhiteSpace(usuario) || usuario.Length > 30)
@@ -251,22 +254,17 @@ public partial class ConteoTomaFisicaController : Controller
             if (!interpretacion.Ok)
                 return BadRequest(new { ok = false, mensaje = interpretacion.Mensaje });
 
-            decimal cantidadFinal;
-            if (!string.IsNullOrWhiteSpace(cantidad))
-            {
-                if (!TryParseCantidad(cantidad, out cantidadFinal))
-                    return BadRequest(new { ok = false, mensaje = "La cantidad digitada no es válida." });
-            }
-            else if (interpretacion.Cantidad.HasValue)
-                cantidadFinal = interpretacion.Cantidad.Value;
-            else
-                return BadRequest(new { ok = false, mensaje = "Debe indicar la cantidad del conteo." });
-            if (cantidadFinal < 0 || cantidadFinal >= 10000000000m || decimal.Round(cantidadFinal,4) != cantidadFinal)
-                return BadRequest(new { ok = false, mensaje = "Cantidad final inválida (máximo 4 decimales)." });
-
             var articulo = await ResolverArticuloAsync(Normalizar(toma.COD_CIA), interpretacion.Codigo!, cancellationToken);
             if (articulo == null)
                 return NotFound(new { ok = false, mensaje = $"El código {interpretacion.Codigo} no corresponde a un artículo existente." });
+
+            // El total mostrado en el navegador no es editable y se comprueba
+            // contra el múltiplo vigente en Oracle antes de guardar.
+            if (!TryCalcularCantidadWeb(cajas, unidadesSueltas, articulo.MultiploCaja, out var cantidadFinal))
+                return BadRequest(new { ok = false, mensaje = "Digite cajas o unidades sueltas válidas. Revise el múltiplo de caja y el máximo de 4 decimales." });
+            if (!TryParseCantidad(cantidad, out var totalMostrado) || totalMostrado != cantidadFinal)
+                return Conflict(new { ok = false, codigo = "CONTEO_CAMBIO",
+                    mensaje = "El total calculado no coincide con el múltiplo actual. Vuelva a validar el artículo." });
 
             await BloquearDetalleAsync(secuencia, localizaKey, articulo.CodigoNormalizado, cancellationToken);
             var detalle = await _context.INV_DETTOMAFIs.FirstOrDefaultAsync(x =>
@@ -289,9 +287,16 @@ public partial class ConteoTomaFisicaController : Controller
             };
             // Comprobar de nuevo bajo el bloqueo de la toma, que también usa
             // la sincronización de reconteos. Una asignación completada no bloquea.
-            if (EsAdministradorConteoWeb &&
-                await TieneReconteoPendienteLineaAsync(secuencia, localizaKey, articulo.CodigoNormalizado, cancellationToken))
+            var pendiente = EsAdministradorConteoWeb
+                ? await ReconteoPendienteLinea(secuencia, localizaKey, articulo.CodigoNormalizado)
+                    .SingleOrDefaultAsync(cancellationToken)
+                : null;
+            if (pendiente != null && (actual.HasValue || pendiente.MODO != modoKey ||
+                (RequiereLocalizar(pendiente) && localizaKey == "999")))
                 return Conflict(new { ok = false, codigo = "RECONTEO_PENDIENTE", mensaje = MensajeReconteoPendiente });
+            if (pendiente != null && !confirmarAsignacion)
+                return Conflict(new { ok = false, codigo = "CONFIRMAR_ASIGNACION",
+                    mensaje = "El conteo faltante está asignado. Vuelva a validar el artículo y confirme la captura administrativa." });
 
             if (actual.HasValue)
             {
@@ -324,9 +329,9 @@ public partial class ConteoTomaFisicaController : Controller
             if (confirmarReemplazo)
                 return Conflict(new { ok = false, codigo = "CONTEO_CAMBIO",
                     mensaje = "El conteo que iba a reemplazar ya no existe. Vuelva a consultar el artículo." });
-            if (EsAdministradorConteoWeb && await TieneRepartoAsync(secuencia, cancellationToken))
-                return Conflict(new { ok = false, codigo = "CONTEO_NO_EXISTENTE",
-                    mensaje = "No hay una cantidad registrada en esta etapa y localización para ajustar. El reparto solo permite modificar conteos físicos existentes." });
+            if (confirmarAsignacion && pendiente == null)
+                return Conflict(new { ok = false, codigo = "CONTEO_CAMBIO",
+                    mensaje = "La asignación cambió. Vuelva a consultar el artículo antes de guardar." });
 
             // En etapas posteriores se conservan los datos registrados en Conteo 1
             // cuando no se envia un nuevo origen o batch.
@@ -369,6 +374,26 @@ public partial class ConteoTomaFisicaController : Controller
             detalle.BATCH = batchResult.Batch;
             detalle.FECHALOTE = batchResult.Fecha;
             await AsegurarLocalizacionAsync(toma, localizaKey, cancellationToken);
+            if (pendiente != null)
+            {
+                // La asignación queda completada por el autor real, no por el
+                // empleado que la tenía descargada. Su UUID previo ya no podrá
+                // sincronizar ni sobrescribir el conteo administrativo.
+                var usuarioKey = Normalizar(usuario);
+                var participante = await _context.Set<INV_TOMA_USUARIO>().SingleOrDefaultAsync(x =>
+                    x.SECUENCIA == secuencia && x.COD_USUARIO.Trim().ToUpper() == usuarioKey, cancellationToken);
+                if (participante == null)
+                {
+                    participante = new INV_TOMA_USUARIO { SECUENCIA = secuencia, COD_USUARIO = usuario, ACTIVO = "N" };
+                    _context.Set<INV_TOMA_USUARIO>().Add(participante);
+                    await _context.SaveChangesAsync(cancellationToken);
+                }
+                pendiente.COD_USUARIO = participante.COD_USUARIO;
+                pendiente.CANTIDAD = cantidadFinal;
+                pendiente.ID_OPERACION = Guid.NewGuid().ToString("D");
+                pendiente.FECHA_CONTEO = DateTime.Now;
+                if (RequiereLocalizar(pendiente)) pendiente.LOCALIZA_RESULTADO = localizaKey;
+            }
             await _context.SaveChangesAsync(cancellationToken);
             await AuditarConteoWebAsync(secuencia, modoKey, localizaKey, articulo.CodigoNormalizado, usuario, cantidadFinal, cancellationToken);
             await transaccion.CommitAsync(cancellationToken);
@@ -377,7 +402,8 @@ public partial class ConteoTomaFisicaController : Controller
             {
                 "1" => detalle.CONTEO1, "2" => detalle.CONTEO2, _ => detalle.CONTEO3
             };
-            return Json(new { ok = true, mensaje = esNuevo ? "Conteo registrado." : "Conteo actualizado.",
+            return Json(new { ok = true, mensaje = pendiente != null ? "Conteo registrado y asignación completada por el administrador." :
+                esNuevo ? "Conteo registrado." : "Conteo actualizado.",
                 codigoArticulo = articulo.Codigo, descripcion = articulo.Descripcion, medida = articulo.Medida,
                 localiza = localizaKey, lote = LotePredeterminado, origen = detalle.ORIGEN,
                 desOrigen = origenResult.Descripcion,
@@ -903,6 +929,22 @@ WHERE SECUENCIA = :secuencia AND COD_LOTE = :lote
     private static string? NormalizarModo(string? modo) => Normalizar(modo) is "1" or "2" or "3"
         ? Normalizar(modo) : null;
     private static string Normalizar(string? value) => (value ?? "").Trim().ToUpperInvariant();
+    private static bool TryCalcularCantidadWeb(string? cajas, string? sueltas, decimal multiplo, out decimal total)
+    {
+        total = 0;
+        if (string.IsNullOrWhiteSpace(cajas) && string.IsNullOrWhiteSpace(sueltas)) return false;
+        decimal c = 0, u = 0;
+        if (!string.IsNullOrWhiteSpace(cajas) && !TryParseCantidad(cajas, out c)) return false;
+        if (!string.IsNullOrWhiteSpace(sueltas) && !TryParseCantidad(sueltas, out u)) return false;
+        if (c > 0 && multiplo <= 0) return false;
+        try
+        {
+            total = decimal.Round(c * multiplo + u, 4, MidpointRounding.AwayFromZero);
+            return total >= 0 && total < 10000000000m;
+        }
+        catch (OverflowException) { return false; }
+    }
+
     private static bool TryParseCantidad(string? valor, out decimal cantidad)
     {
         cantidad = 0;
@@ -952,3 +994,4 @@ WHERE SECUENCIA = :secuencia AND COD_LOTE = :lote
     private sealed record OrigenResult(bool Ok, string Mensaje, byte? Origen, string Descripcion);
     private sealed record BatchResult(bool Ok, string Mensaje, string? Batch, DateTime? Fecha);
 }
+

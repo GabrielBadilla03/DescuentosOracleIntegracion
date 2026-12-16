@@ -2,8 +2,8 @@
 [CmdletBinding()]
 param(
     [string]$ServidorWeb = 'http://190.61.84.124:84/TOMAFIS/',
-    [string]$VersionApp = '1.4.1',
-    [ValidateRange(1,2100000000)][int]$CodigoVersion = 13,
+    [string]$VersionApp = '1.4.2',
+    [ValidateRange(1,2100000000)][int]$CodigoVersion = 14,
     [switch]$Release,
     [switch]$Instalar,
     [switch]$Abrir,
@@ -49,3 +49,4 @@ if ($Instalar -or $Abrir) {
         if ($LASTEXITCODE -ne 0) { throw 'ADB no pudo iniciar Toma Física.' }
     }
 }
+

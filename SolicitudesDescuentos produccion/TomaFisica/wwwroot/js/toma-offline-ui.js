@@ -634,6 +634,11 @@
                 cajas.addEventListener('keydown',e=>{
                     if(esEnter(e)){e.preventDefault();if(!e.repeat&&!e.isComposing)pasarASueltas();}
                 });
+                // El botón explícito guarda aunque Android conserve el foco
+                // en cajas/localización. Enter sigue avanzando entre campos.
+                boton.addEventListener('click',e=>{
+                    e.preventDefault();void guardar();
+                });
                 form.addEventListener('submit',e=>{
                     e.preventDefault();
                     if(document.activeElement===ubicacion){enfocarReconteo(cajas);return;}
