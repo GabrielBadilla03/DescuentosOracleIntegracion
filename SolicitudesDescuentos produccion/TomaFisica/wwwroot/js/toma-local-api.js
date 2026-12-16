@@ -34,51 +34,61 @@ function setConectado(ok, usuario='') {
         try{localStorage.setItem('toma-identidad-activa',norm(usuario));}catch{}
     }
 }
-let versionLista = 0;
-async function listar(consecutivo = '') {
-    const modo=$('etapaIis').value;
-    const version=++versionLista;
-    $('tomasIis').disabled=true;
-    $('buscarTomaIis').disabled=true;
-    $('prepararTomaIis').disabled=true;
-    $('tomasIis').replaceChildren(new Option('Consultando IIS...', ''));
-    try {
+let versionLista=0,tomasServidor=[],modoLista='',cargandoLista=false,descargandoToma=false;
+function filtrarTomasServidor(tomas,entrada){
+    const v=String(entrada??'').trim();
+    if(!v)return tomas;
+    return /^[0-9]{1,10}$/.test(v)?tomas.filter(t=>Number(t.secuencia)===Number(v)):[];
+}
+function renderizarTomasServidor(seleccionar=false){
+    const entrada=$('consecutivoIis').value.trim(),select=$('tomasIis');
+    const previo=select.value;
+    const visibles=modoLista===$('etapaIis').value?filtrarTomasServidor(tomasServidor,entrada):[];
+    select.replaceChildren(new Option(visibles.length?'Seleccione una toma':'No hay tomas coincidentes',''));
+    for(const t of visibles)select.add(new Option('Toma '+t.secuencia+' · '+t.codBodega+' · '+(t.desBodega||''),String(t.secuencia)));
+    if(seleccionar&&entrada&&visibles.length===1)select.value=String(visibles[0].secuencia);
+    else if(visibles.some(t=>String(t.secuencia)===previo))select.value=previo;
+    else select.value='';
+    select.disabled=cargandoLista||descargandoToma||!visibles.length;
+    $('prepararTomaIis').disabled=cargandoLista||descargandoToma||!select.value;
+    if(entrada&&!visibles.length)aviso('La toma '+entrada+' no está disponible para esta etapa. Borre el consecutivo para ver todas las tomas.',true);
+    else if(select.value)aviso('Toma '+select.value+' seleccionada. Puede descargarla.');
+    else if(!visibles.length)aviso('No hay tomas disponibles para esta etapa.',true);
+    else aviso(visibles.length+' tomas disponibles. Seleccione una.');
+}
+async function listar(consecutivo=''){
+    if(descargandoToma)return;
+    const modo=$('etapaIis').value,version=++versionLista;
+    cargandoLista=true;tomasServidor=[];modoLista='';
+    $('tomasIis').disabled=true;$('buscarTomaIis').disabled=true;$('prepararTomaIis').disabled=true;
+    $('tomasIis').replaceChildren(new Option('Consultando IIS...',''));
+    try{
         const datos=await leer(await api('tomas?modo='+encodeURIComponent(modo)));
-        if (version !== versionLista) return;
-        $('tomasIis').replaceChildren(new Option('Seleccione una toma', ''));
-        for(const t of (datos.tomas||[]))
-            $('tomasIis').add(new Option('Toma '+t.secuencia+' · '+t.codBodega+' · '+(t.desBodega||''),String(t.secuencia)));
-        if (!(datos.tomas||[]).length)
-            aviso('No hay tomas disponibles para esta etapa.',true);
-        if (consecutivo) {
-            const existe=[...$('tomasIis').options].some(o=>o.value===consecutivo);
-            if (!existe) { aviso('La toma '+consecutivo+' no está disponible para esta etapa.',true); return; }
-            $('tomasIis').value=consecutivo;
-            $('consecutivoIis').value=consecutivo;
-            aviso('Toma '+consecutivo+' seleccionada. Puede descargarla y comenzar.');
-        }
-    } catch(e) {
-        if(version===versionLista) { $('tomasIis').replaceChildren(new Option('Sin tomas','')); aviso(e.message,true); }
-    } finally {
-        if(version===versionLista) {
-            $('tomasIis').disabled=false;
-            $('buscarTomaIis').disabled=false;
-            $('prepararTomaIis').disabled=false;
-        }
+        if(version!==versionLista)return;
+        tomasServidor=Array.isArray(datos.tomas)?datos.tomas:[];modoLista=modo;
+        cargandoLista=false;
+        renderizarTomasServidor(Boolean(consecutivo||$('consecutivoIis').value.trim()));
+    }catch(e){
+        if(version===versionLista){$('tomasIis').replaceChildren(new Option('Sin tomas',''));aviso(e.message,true);}
+    }finally{
+        if(version===versionLista){cargandoLista=false;$('buscarTomaIis').disabled=false;}
     }
 }
-function buscarConsecutivoIis() {
-    const entrada=$('consecutivoIis').value.trim(), n=Number(entrada);
-    if (!/^[0-9]{1,10}$/.test(entrada) || !Number.isSafeInteger(n) || n<=0 || n>2147483647) {
-        aviso('Digite un consecutivo válido.',true); return;
+function buscarConsecutivoIis(){
+    const entrada=$('consecutivoIis').value.trim(),n=Number(entrada);
+    if(entrada&&(!/^[0-9]{1,10}$/.test(entrada)||!Number.isSafeInteger(n)||n<=0||n>2147483647)){
+        aviso('Digite un consecutivo válido.',true);return;
     }
-    void listar(String(n));
+    void listar(entrada?String(n):'');
 }
 $('buscarTomaIis').addEventListener('click',buscarConsecutivoIis);
+$('consecutivoIis').addEventListener('input',()=>{if(!cargandoLista&&!descargandoToma)renderizarTomasServidor(true);});
 $('consecutivoIis').addEventListener('keydown',e=>{
-    if(e.key==='Enter'){e.preventDefault();if(!$('buscarTomaIis').disabled)buscarConsecutivoIis();}
+    if(e.key==='Enter'||e.code==='NumpadEnter'||e.keyCode===13){e.preventDefault();if(!$('buscarTomaIis').disabled&&!e.repeat)buscarConsecutivoIis();}
 });
-$('tomasIis').addEventListener('change',()=>{$('consecutivoIis').value=$('tomasIis').value;});
+$('tomasIis').addEventListener('change',()=>{
+    $('consecutivoIis').value=$('tomasIis').value;renderizarTomasServidor(true);
+});
 $('formLoginIis').addEventListener('submit',async e=>{
     e.preventDefault();
     $('entrarIis').disabled=true;
@@ -110,8 +120,13 @@ $('salirIis').addEventListener('click',async()=>{
 $('prepararTomaIis').addEventListener('click',async()=>{
     const secuencia=Number($('tomasIis').value);
     const modo=$('etapaIis').value;
-    if (!Number.isSafeInteger(secuencia)||secuencia<=0) {aviso('Seleccione una toma válida.',true);return;}
-    $('prepararTomaIis').disabled=true;
+    if(descargandoToma||cargandoLista)return;
+    if (!Number.isSafeInteger(secuencia)||secuencia<=0||modoLista!==modo||
+        !filtrarTomasServidor(tomasServidor,$('consecutivoIis').value).some(t=>Number(t.secuencia)===secuencia)) {
+        aviso('Seleccione una toma válida que coincida con el consecutivo.',true);return;
+    }
+    descargandoToma=true;
+    for(const id of ['prepararTomaIis','buscarTomaIis','tomasIis','consecutivoIis','etapaIis','actualizarTomasIis'])$(id).disabled=true;
     aviso('Descargando datos de captura desde IIS...');
     try {
         await DB.comprobarNuevaDescarga();
@@ -125,7 +140,12 @@ $('prepararTomaIis').addEventListener('click',async()=>{
         document.dispatchEvent(new CustomEvent('tomafisica:preparada',{detail:{clave,reconteoCiego:!!datos.reconteoCiego}}));
         aviso(datos.reconteoCiego?'Reconteos asignados descargados. Vaya a Consulta; puede trabajar sin internet.':'Toma '+secuencia+', etapa '+modo+', preparada localmente. Puede desconectar internet y contar.');
     } catch(e) {aviso(e.message,true);}
-    finally {$('prepararTomaIis').disabled=false;}
+    finally {
+        descargandoToma=false;
+        for(const id of ['buscarTomaIis','consecutivoIis','etapaIis','actualizarTomasIis'])$(id).disabled=false;
+        $('tomasIis').disabled=!filtrarTomasServidor(tomasServidor,$('consecutivoIis').value).length;
+        $('prepararTomaIis').disabled=!$('tomasIis').value;
+    }
 });
 $('sincronizarIis').addEventListener('click',async()=>{
     if ($('sincronizarIis').disabled) return;

@@ -46,10 +46,34 @@
         ['selectTomaConsulta','consecutivoConsulta','buscarTomaConsulta','mensajeTomaConsulta'] ];
     function etapaNombre(modo) { return String(modo)==='3'?'Verificación':'Conteo '+modo; }
     function bloquearCambioToma() { return preparando || sincronizando || guardandoLocal || escaneandoCamara || guardandoCodigo || $('sincronizarIis').disabled; }
+    const compararUbicacion=(a,b)=>upper(a).localeCompare(upper(b),'es',{numeric:true,sensitivity:'base'}) ||
+        upper(a).localeCompare(upper(b),'es');
+    function ordenarReconteos(tareas){
+        return tareas.slice().sort((a,b)=>compararUbicacion(a.localiza,b.localiza)||
+            compararUbicacion(a.articulo,b.articulo));
+    }
+    function filtrarPreparacionesPorConsecutivo(lista,valor){
+        const v=String(valor??'').trim();
+        if(!v)return lista;
+        return /^[0-9]{1,10}$/.test(v)?lista.filter(p=>Number(p.secuencia)===Number(v)):[];
+    }
+    function mostrarOpcionesPreparadas(sel,valor){
+        const lista=$(sel), coincidencias=filtrarPreparacionesPorConsecutivo(preparaciones,valor);
+        const anterior=lista.value;
+        lista.replaceChildren(new Option(coincidencias.length?'Seleccione una toma':'No hay tomas coincidentes',''));
+        for(const p of coincidencias)
+            lista.add(new Option('Toma '+p.secuencia+' · '+(p.reconteoCiego?'Reconteos asignados':etapaNombre(p.modo))+' · '+p.bodega+' · '+p.usuario,p.clave));
+        lista.disabled=!coincidencias.length;
+        lista.value=coincidencias.some(p=>p.clave===anterior)?anterior:
+            coincidencias.some(p=>p.clave===snapshot?.clave)?snapshot.clave:'';
+        return coincidencias;
+    }
     function sincronizarSelectores(key) {
         const p=preparaciones.find(x=>x.clave===key);
         for (const [sel,entrada] of selectoresPreparados) {
-            $(sel).value=key; $(entrada).value=p?String(p.secuencia):'';
+            $(entrada).value=p?String(p.secuencia):'';
+            mostrarOpcionesPreparadas(sel,$(entrada).value);
+            $(sel).value=key;
         }
     }
     async function seleccionarPreparada(key, mensajeId) {
@@ -65,7 +89,7 @@
         const buscar=()=>{
             const valor=$(entrada).value.trim(), n=Number(valor);
             if (!/^[0-9]{1,10}$/.test(valor)||!Number.isSafeInteger(n)||n<=0||n>2147483647) { mensaje(msg,'Digite un consecutivo válido.','error'); return; }
-            let coincidencias=preparaciones.filter(p=>Number(p.secuencia)===n);
+            let coincidencias=mostrarOpcionesPreparadas(sel,valor);
             if(snapshot) {
                 const mismaSesion=coincidencias.filter(p=>upper(p.usuario)===upper(snapshot.usuario)&&upper(p.cia)===upper(snapshot.cia)&&upper(p.sucursal)===upper(snapshot.sucursal));
                 if(mismaSesion.length) coincidencias=mismaSesion;
@@ -77,6 +101,14 @@
             }
             void seleccionarPreparada(coincidencias[0].clave,msg);
         };
+        $(entrada).addEventListener('input',()=>{
+            if(bloquearCambioToma())return;
+            const coincidencias=mostrarOpcionesPreparadas(sel,$(entrada).value);
+            const valor=$(entrada).value.trim();
+            mensaje(msg,valor&&!coincidencias.length?
+                'No hay toma local con ese consecutivo. La toma descargada no se ha cambiado. Busque en Tomas para descargar otra.':'',
+                valor&&!coincidencias.length?'error':'');
+        });
         $(boton).addEventListener('click',buscar);
         $(entrada).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();buscar();}});
     }
@@ -413,7 +445,7 @@
             if(g.usa2)tot.append(crearConteoLocal('Total C2',fmt(g.c2),modo==='2'));
             if(g.usa3)tot.append(crearConteoLocal('Excel',fmt(g.c3),false));
             item.append(titulo,tot);
-            for(const r of g.rows){
+            for(const r of g.rows.slice().sort((a,b)=>compararUbicacion(a.localiza,b.localiza))){
                 if(localiza&&upper(r.localiza)!==localiza)continue;
                 const linea=document.createElement('div');linea.className='consulta-editar';
                 const key=filaKey(r.localiza,g.codigo), op=correcciones.get(key);
@@ -425,8 +457,9 @@
                     const nota=document.createElement('small');nota.textContent=op&&op.estado!=='sincronizado'?op.estado+' · '+(op.ultimoError||'pendiente de enviar'):'';
                     const bloqueado=!!op&&['incierto','conflicto'].includes(op.estado);
                     entrada.disabled=bloqueado;guardar.disabled=bloqueado;
-                    guardar.addEventListener('click',async()=>{
-                        if(bloquearCambioToma()||guardandoLocal)return;
+                    entrada.enterKeyHint='done';
+                    const guardarCantidad=async()=>{
+                        if(bloquearCambioToma()||guardandoLocal||bloqueado)return;
                         const cantidad=entrada.value.trim().replace(',','.');
                         if(!cantidadValida(cantidad)||Number(cantidad)>=10000000000){nota.textContent='Cantidad inválida.';return;}
                         if(Number(cantidad)===Number(r[campo])){
@@ -439,7 +472,11 @@
                             await DB.guardarCorreccion(snapshot.clave,{modo,localiza:r.localiza,codigoArticulo:g.codigo,cantidad});
                             await refrescarFilas();
                         }catch(e){nota.textContent=e.message;}
-                        finally{guardandoLocal=false;guardar.disabled=false;}
+                        finally{guardandoLocal=false;guardar.disabled=bloqueado;}
+                    };
+                    guardar.addEventListener('click',guardarCantidad);
+                    entrada.addEventListener('keydown',e=>{
+                        if(e.key==='Enter'||e.code==='NumpadEnter'||e.keyCode===13){e.preventDefault();if(!e.repeat&&!e.isComposing)void guardarCantidad();}
                     });
                     linea.append(entrada,guardar,nota);
                 }
@@ -450,12 +487,12 @@
         if(diferencias.length>200) $('tituloResultadoLocal').textContent+=' · Primeros 200, filtre por artículo o localización.';
     }
     function mostrarReconteosAsignados(lista,localiza,codigo){
-        const tareas=(snapshot.asignaciones||[]).slice().sort((a,b)=>a.localiza.localeCompare(b.localiza)||a.articulo.localeCompare(b.articulo));
+        const tareas=ordenarReconteos(snapshot.asignaciones||[]);
         const ops=new Map(filas.filter(x=>x.tipoOperacion==='RECONTEO').map(x=>[x.idAsignacion,x]));
         const visibles=tareas.filter(t=>(!localiza||upper(t.localiza)===localiza)&&(!codigo||upper(t.articulo)===codigo));
         $('tituloResultadoLocal').textContent=tareas.filter(x=>x.completa||ops.get(x.idAsignacion)?.estado==='sincronizado').length+
             ' / '+tareas.length+' reconteos confirmados · '+visibles.length+' resultados';
-        mensaje('mensajeConsultaLocal','Reconteo ciego: visite la localización, cuente el artículo y registre las unidades encontradas.','ok');
+        mensaje('mensajeConsultaLocal','Reconteo ciego: ordenado por localización. Digite las unidades y presione Enter para guardar.','ok');
         for(const tarea of visibles){
             const op=ops.get(tarea.idAsignacion), completa=tarea.completa||op?.estado==='sincronizado';
             const item=document.createElement('div');item.className='consulta-item';
@@ -467,24 +504,46 @@
                 const ok=document.createElement('small');ok.textContent='Reconteo confirmado';ok.className='text-success';item.append(ok);
             }else{
                 const etiqueta=document.createElement('label');etiqueta.textContent='Cantidad encontrada (unidades)';
-                const entrada=document.createElement('input');entrada.inputMode='decimal';entrada.className='form-control';
+                const form=document.createElement('form');form.autocomplete='off';form.noValidate=true;
+                const entrada=document.createElement('input');entrada.inputMode='decimal';entrada.enterKeyHint='done';entrada.className='form-control';
+                entrada.setAttribute('aria-label','Cantidad de '+tarea.articulo+' en '+tarea.localiza);
+                entrada.dataset.reconteoId=tarea.idAsignacion;
                 entrada.placeholder='Digite el reconteo';entrada.value=op?.cantidad??'';
-                const boton=document.createElement('button');boton.type='button';boton.className='boton principal pequeno';boton.textContent='Guardar reconteo';
+                const boton=document.createElement('button');boton.type='submit';boton.className='boton principal pequeno';boton.textContent='Guardar reconteo';
                 const nota=document.createElement('small');nota.textContent=op?op.estado+' · '+(op.ultimoError||'Pendiente de enviar'):'Diferencia asignada';
                 const bloqueado=op&&['incierto','conflicto'].includes(op.estado);entrada.disabled=!!bloqueado;boton.disabled=!!bloqueado;
                 const clave=snapshot.clave;
+                let guardandoFila=false;
                 const guardar=async()=>{
-                    if(bloquearCambioToma()||snapshot?.clave!==clave)return;
+                    if(guardandoFila||bloqueado||bloquearCambioToma()||snapshot?.clave!==clave)return;
                     const cantidad=entrada.value.trim().replace(',','.');
-                    if(!cantidadValida(cantidad)||Number(cantidad)>=10000000000){nota.textContent='Cantidad inválida.';return;}
-                    guardandoLocal=true;boton.disabled=true;
-                    try{await DB.guardarReconteo(clave,tarea.idAsignacion,cantidad);await refrescarFilas();}
-                    catch(e){nota.textContent=e.message;}
-                    finally{guardandoLocal=false;boton.disabled=false;}
+                    if(!cantidadValida(cantidad)||Number(cantidad)>=10000000000){nota.textContent='Cantidad inválida.';entrada.focus();return;}
+                    guardandoFila=true;guardandoLocal=true;boton.disabled=true;entrada.readOnly=true;
+                    try{
+                        await DB.guardarReconteo(clave,tarea.idAsignacion,cantidad);
+                        // Actualiza el listado solo tras confirmar la escritura en IndexedDB.
+                        await refrescarFilas();
+                        if(snapshot?.clave===clave&&!$('pasoConsulta').hidden){
+                            mensaje('mensajeConsultaLocal',tarea.articulo+' · '+tarea.localiza+' guardado localmente: '+cantidad+' unidades. Pendiente de sincronizar.','ok');
+                            const indice=visibles.findIndex(t=>t.idAsignacion===tarea.idAsignacion);
+                            const pendientes=new Set(filas.filter(x=>x.tipoOperacion==='RECONTEO').map(x=>x.idAsignacion));
+                            const campos=[...lista.querySelectorAll('input[data-reconteo-id]')];
+                            const siguiente=visibles.slice(indice+1).find(t=>!t.completa&&!pendientes.has(t.idAsignacion)&&campos.some(c=>c.dataset.reconteoId===t.idAsignacion&&!c.disabled));
+                            const destino=campos.find(c=>c.dataset.reconteoId===(siguiente?.idAsignacion||tarea.idAsignacion));
+                            if(destino){destino.focus({preventScroll:true});destino.scrollIntoView({block:'center',behavior:'auto'});destino.select();}
+                        }
+                    }catch(e){nota.textContent=e.message;entrada.focus();}
+                    finally{guardandoFila=false;guardandoLocal=false;boton.disabled=!!bloqueado;entrada.readOnly=false;}
                 };
-                boton.addEventListener('click',guardar);
-                entrada.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void guardar();}});
-                item.append(etiqueta,entrada,boton,nota);
+                // El submit cubre el botón y la acción IME del teclado Android.
+                // Enter físico también entra por la misma rutina, una sola vez.
+                form.addEventListener('submit',e=>{e.preventDefault();void guardar();});
+                entrada.addEventListener('keydown',e=>{
+                    if(e.key==='Enter'||e.code==='NumpadEnter'||e.keyCode===13){
+                        e.preventDefault();if(!e.repeat&&!e.isComposing)void guardar();
+                    }
+                });
+                form.append(etiqueta,entrada,boton,nota);item.append(form);
             }
             lista.append(item);
         }

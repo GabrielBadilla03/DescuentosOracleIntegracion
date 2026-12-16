@@ -7,8 +7,8 @@ def uri = new URI(servidor)
 if (!(uri.scheme in ['http','https']) || !uri.host || uri.userInfo || uri.query || uri.fragment)
     throw new GradleException('servidorWeb debe ser una URL HTTP(S) base de IIS.')
 if (!servidor.endsWith('/')) servidor += '/'
-def versionApp = providers.gradleProperty('versionApp').orElse('1.3.1').get()
-def codigoVersion = providers.gradleProperty('codigoVersion').orElse('8').get().toInteger()
+def versionApp = providers.gradleProperty('versionApp').orElse('1.3.2').get()
+def codigoVersion = providers.gradleProperty('codigoVersion').orElse('9').get().toInteger()
 def firma = ['TOMA_KEYSTORE','TOMA_STORE_PASSWORD','TOMA_KEY_ALIAS','TOMA_KEY_PASSWORD'].collectEntries { [(it): System.getenv(it)] }
 def firmar = firma.values().every { it != null && !it.isEmpty() }
 
