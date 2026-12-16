@@ -558,7 +558,7 @@
                             const campos=[...lista.querySelectorAll('input[data-reconteo-cajas]')];
                             const siguiente=visibles.slice(indice+1).find(t=>!t.completa&&!pendientes.has(t.idAsignacion)&&campos.some(c=>c.dataset.reconteoCajas===t.idAsignacion&&!c.disabled));
                             const destino=campos.find(c=>c.dataset.reconteoCajas===(siguiente?.idAsignacion||tarea.idAsignacion));
-                            if(destino){destino.focus({preventScroll:true});destino.scrollIntoView({block:'center',behavior:'auto'});destino.select();}
+                            if(destino) enfocarReconteo(destino);
                         }
                     }catch(e){nota.textContent=e.message;entrada.focus();}
                     finally{guardandoFila=false;guardandoLocal=false;boton.disabled=!!bloqueado;entrada.readOnly=false;cajas.readOnly=false;}
@@ -570,7 +570,7 @@
                     if(bloqueado||guardandoFila)return;
                     try{
                         if(cajas.value.trim())calcularFinal();
-                        entrada.focus({preventScroll:true});entrada.scrollIntoView({block:'center',behavior:'auto'});entrada.select();
+                        enfocarReconteo(entrada);
                     }catch(e){nota.textContent=e.message;cajas.focus();}
                 };
                 cajas.addEventListener('input',()=>{
@@ -765,11 +765,16 @@
         if (cuadroVista) cancelAnimationFrame(cuadroVista);
         cuadroVista = 0;
     }
+    function esCampoReconteo(campo) {
+        return !!campo?.matches?.('input[data-reconteo-cajas], input[data-reconteo-id]');
+    }
     function campoCapturaActivo(campo) {
-        return campo && document.activeElement === campo &&
-            pasosCaptura.includes(campo.id) && !$('pasoCaptura').hidden &&
-            !$('capturarContenido').hidden && !campo.disabled &&
-            campo.getClientRects().length > 0;
+        if (!campo || document.activeElement !== campo || !campo.isConnected ||
+            campo.disabled || !campo.getClientRects().length) return false;
+        if (esCampoReconteo(campo))
+            return !$('pasoConsulta').hidden && !$('consultarContenido').hidden;
+        return pasosCaptura.includes(campo.id) && !$('pasoCaptura').hidden &&
+            !$('capturarContenido').hidden;
     }
     function desplazamientoCampo(rect, superior, inferior) {
         // Mostrar la etiqueta y el campo completos si hay espacio.
@@ -779,6 +784,10 @@
         if (rect.bottom <= inferior-margen && rect.top >= superior+margen) return 0;
         if (rect.height > alto) return rect.bottom-(inferior-margen);
         return (rect.top+rect.bottom)/2-(superior+inferior)/2;
+    }
+    function inicioVisibleReconteo(topCampo,bottomCampo,topTarjeta,superior,inferior) {
+        return Number.isFinite(topTarjeta) && bottomCampo-topTarjeta <= inferior-superior-24
+            ? Math.min(topCampo,topTarjeta) : topCampo;
     }
     function mostrarCampoActivo(campo) {
         if (!campoCapturaActivo(campo) || escaneandoCamara || document.hidden) return;
@@ -794,7 +803,13 @@
         const rect = campo.getBoundingClientRect();
         const etiqueta = campo.parentElement?.querySelector('label');
         const labelRect = etiqueta?.getBoundingClientRect();
-        const top = labelRect && rect.bottom-labelRect.top < inferior-superior-24 ? labelRect.top : rect.top;
+        let top = labelRect && rect.bottom-labelRect.top <= inferior-superior-24 ? labelRect.top : rect.top;
+        // En reconteos, mostrar también la ubicación y el código del artículo
+        // si caben junto al campo. En pantallas muy pequeñas priorizar el input.
+        if (esCampoReconteo(campo)) {
+            const tarjeta = campo.closest('.consulta-item')?.getBoundingClientRect();
+            top = inicioVisibleReconteo(top, rect.bottom, tarjeta?.top, superior, inferior);
+        }
         const delta = desplazamientoCampo({top,bottom:rect.bottom,height:rect.bottom-top},superior,inferior);
         if (Math.abs(delta)>1) window.scrollBy({top:delta,left:0,behavior:'instant'});
     }
@@ -808,7 +823,8 @@
         // Primer cuadro y reintentos acotados mientras cambia el tamaño de la
         // pantalla. No volver a enfocar ni modificar valores durante el scroll.
         cuadroVista = requestAnimationFrame(ajustar);
-        temporizadoresVista = [80,220,450,750].map(ms=>setTimeout(ajustar,ms));
+        temporizadoresVista = (esCampoReconteo(campo)?[80,220,450,750,1100]:[80,220,450,750])
+            .map(ms=>setTimeout(ajustar,ms));
     }
     if (esAndroid) {
         const reajustar = () => {
@@ -823,6 +839,23 @@
             else reajustar();
         });
     }
+    function enfocarReconteo(campo) {
+        if (!campo?.isConnected || campo.disabled || $('pasoConsulta').hidden) return;
+        campo.focus({preventScroll:true});
+        campo.select();
+        if(esAndroid) {
+            // La lista acaba de reconstruirse tras guardar. No depender de un
+            // scrollIntoView único antes de que el teclado termine de ajustarse.
+            mostrarCampoActivo(campo);
+            seguirCampoActivo(campo);
+        } else {
+            campo.scrollIntoView({block:'center',behavior:'auto'});
+            mostrarCampoActivo(campo);
+        }
+    }
+    $('listaConsultaLocal').addEventListener('focusin', e=>{
+        if(esAndroid&&esCampoReconteo(e.target)) seguirCampoActivo(e.target);
+    });
     function enfocarCampo(id) {
         const campo = $(id);
         campo.focus({ preventScroll: true });
