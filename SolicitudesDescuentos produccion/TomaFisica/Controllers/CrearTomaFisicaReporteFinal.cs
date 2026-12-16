@@ -7,6 +7,14 @@ namespace TomaFisica.Controllers;
 
 public partial class CrearTomaFisicaController
 {
+    // Excel muestra el separador de "0.####" incluso en algunos enteros.
+    // Elegir el formato por valor, conservando las celdas numéricas y los signos.
+    private static string FormatoCantidadDiferencias(decimal cantidad, bool diferencia = false)
+    {
+        var formato = cantidad == decimal.Truncate(cantidad) ? "0" : "0.####";
+        return diferencia ? "+" + formato + ";-" + formato + ";0" : formato;
+    }
+
     private async Task<IActionResult> ExportarDiferenciasFinalesAsync(INV_TOMAFI toma,
         List<ComparacionExcel> filas, CancellationToken ct)
     {
@@ -34,7 +42,7 @@ public partial class CrearTomaFisicaController
         hoja.Column(1).Width = 22; hoja.Column(2).Width = 58;
         for (var c = 3; c <= columnas.Count; c++) {
             hoja.Column(c).Width = c >= columnas.Count-1 ? 27 : 18;
-            hoja.Column(c).Style.NumberFormat.Format = "0.####";
+            hoja.Column(c).Style.NumberFormat.Format = "0";
         }
         var i = 2;
         foreach (var fila in filas)
@@ -51,9 +59,9 @@ public partial class CrearTomaFisicaController
                 var celda = hoja.Cell(i,c++);
                 if (!cantidad.HasValue) return;
                 celda.Value = (double)cantidad.Value;
+                celda.Style.NumberFormat.Format = FormatoCantidadDiferencias(cantidad.Value, diferencia);
                 if (diferencia)
                 {
-                    celda.Style.NumberFormat.Format = "+0.####;-0.####;0";
                     if(cantidad.Value!=0) celda.Style.Font.FontColor = cantidad.Value < 0 ? XLColor.DarkRed : XLColor.DarkGreen;
                 }
             }
@@ -97,7 +105,13 @@ public partial class CrearTomaFisicaController
                 auditoria.Cell(r,c++).Value=t.USUARIO_ORIGINAL??"";
                 auditoria.Cell(r,c++).Value=t.COD_USUARIO;
                 auditoria.Cell(r,c++).Value="T"+t.MODO;
-                void Valor(decimal? v){var celda=auditoria.Cell(r,c++);if(v.HasValue)celda.Value=(double)v.Value;}
+                void Valor(decimal? v)
+                {
+                    var celda=auditoria.Cell(r,c++);
+                    if (!v.HasValue) return;
+                    celda.Value=(double)v.Value;
+                    celda.Style.NumberFormat.Format=FormatoCantidadDiferencias(v.Value);
+                }
                 Valor(t.T1_ORIGINAL);if(usa2)Valor(t.T2_ORIGINAL);if(usa3)Valor(t.T3_ORIGINAL);Valor(t.CANTIDAD);
                 r++;
             }
