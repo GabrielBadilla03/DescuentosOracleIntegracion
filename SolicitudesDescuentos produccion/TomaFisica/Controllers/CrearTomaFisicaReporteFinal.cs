@@ -8,8 +8,8 @@ namespace TomaFisica.Controllers;
 public partial class CrearTomaFisicaController
 {
     // Excel muestra el separador de "0.####" incluso en algunos enteros.
-    // Elegir el formato por valor, conservando las celdas numéricas y los signos.
-    private static string FormatoCantidadDiferencias(decimal cantidad, bool diferencia = false)
+    // Formato compartido por todas las exportaciones de Toma Física: conservar números y signos.
+    private static string FormatoCantidadExcel(decimal cantidad, bool diferencia = false)
     {
         var formato = cantidad == decimal.Truncate(cantidad) ? "0" : "0.####";
         return diferencia ? "+" + formato + ";-" + formato + ";0" : formato;
@@ -59,7 +59,7 @@ public partial class CrearTomaFisicaController
                 var celda = hoja.Cell(i,c++);
                 if (!cantidad.HasValue) return;
                 celda.Value = (double)cantidad.Value;
-                celda.Style.NumberFormat.Format = FormatoCantidadDiferencias(cantidad.Value, diferencia);
+                celda.Style.NumberFormat.Format = FormatoCantidadExcel(cantidad.Value, diferencia);
                 if (diferencia)
                 {
                     if(cantidad.Value!=0) celda.Style.Font.FontColor = cantidad.Value < 0 ? XLColor.DarkRed : XLColor.DarkGreen;
@@ -110,7 +110,7 @@ public partial class CrearTomaFisicaController
                     var celda=auditoria.Cell(r,c++);
                     if (!v.HasValue) return;
                     celda.Value=(double)v.Value;
-                    celda.Style.NumberFormat.Format=FormatoCantidadDiferencias(v.Value);
+                    celda.Style.NumberFormat.Format=FormatoCantidadExcel(v.Value);
                 }
                 Valor(t.T1_ORIGINAL);if(usa2)Valor(t.T2_ORIGINAL);if(usa3)Valor(t.T3_ORIGINAL);Valor(t.CANTIDAD);
                 r++;

@@ -491,7 +491,7 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
         encabezado.Style.Font.FontColor=XLColor.White;
         encabezado.Style.Fill.BackgroundColor=XLColor.DarkRed;
         hoja.Column(1).Style.NumberFormat.Format="@";
-        hoja.Column(3).Style.NumberFormat.Format="0.####";
+        hoja.Column(3).Style.NumberFormat.Format="0";
         var i=2;
         foreach (var fila in filas)
         {
@@ -502,11 +502,8 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
             hoja.Cell(i,2).Value=fila.Descripcion;
             var celdaCantidad = hoja.Cell(i,3);
             celdaCantidad.Value=(double)cantidad.Value;
-            // En totales finales, los enteros no llevan separador decimal.
-            // Las cantidades fraccionarias conservan hasta cuatro decimales.
-            if (modo == "4")
-                celdaCantidad.Style.NumberFormat.Format =
-                    cantidad.Value == decimal.Truncate(cantidad.Value) ? "0" : "0.####";
+            // Aplicar el mismo formato por celda en todas las etapas.
+            celdaCantidad.Style.NumberFormat.Format = FormatoCantidadExcel(cantidad.Value);
             hoja.Cell(i,4).Value=fila.Medida;
             i++;
         }
