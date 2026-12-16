@@ -601,7 +601,7 @@
                         <button id="btnDeshacerRepartoDiferencias" type="button" class="btn btn-outline-danger btn-sm" disabled>Deshacer reparto</button>
                         <button id="btnDiferencias" type="button" class="btn btn-outline-danger btn-sm">Actualizar diferencias</button>
                     </div>
-                    <div class="small text-muted mt-1">Totales por artículo de todas las localizaciones. Solo se muestran diferencias y cantidades pendientes; un cero real no equivale a pendiente.</div>
+                    <div class="small text-muted mt-1">Totales por artículo de todas las localizaciones. Solo se muestran diferencias y cantidades pendientes; un cero real no equivale a pendiente. Puede eliminar una línea de conteo desde su localización, previa confirmación.</div>
                     <div id="instruccionesSeleccion" class="alert alert-info py-2 mt-2 mb-2 d-none-forzada">
                         Elija una cantidad disponible de cada artículo, aunque otra etapa esté pendiente. Para aplicar, no debe quedar ninguna diferencia sin selección ni reconteos asignados pendientes. Se guardará en CAN_EXISTE sin modificar los conteos originales. Las selecciones no se guardan si abandona la pantalla antes de aplicar.
                         <div id="avanceSeleccion" class="fw-bold mt-1" aria-live="polite"></div>
@@ -852,8 +852,7 @@
         } else if(toma) resumenAplicacion.textContent=toma.motivoAplicacion??'';
         estadoReparto();
         for(const control of porId('filasDiferencias').querySelectorAll('select, button[data-eliminar-linea]'))
-            control.disabled=cargandoExcel||aplicando||eliminandoLinea||guardandoReparto||!diferenciasListas||
-                (control.hasAttribute('data-eliminar-linea')&&repartoActual?.pendientes>0);
+            control.disabled=cargandoExcel||aplicando||eliminandoLinea||guardandoReparto||!diferenciasListas;
     }
     const resumenAplicacion = document.getElementById('resumenAplicacion');
 
@@ -1433,10 +1432,16 @@
     porId('btnGuardarUsuariosToma').addEventListener('click',()=>void guardarReparto(false));
     porId('btnGenerarReparto').addEventListener('click',()=>void guardarReparto(true));
     async function eliminarLineaDiferencia(fila, linea, secuencia) {
-        if(eliminandoLinea||cargandoExcel||aplicando||guardandoReparto||!diferenciasListas||repartoActual?.pendientes>0||
+        if(eliminandoLinea||cargandoExcel||aplicando||guardandoReparto||!diferenciasListas||
             secuencia!==secuenciaConsulta||ultimaToma?.estado!=='L')return;
-        const texto='¿Eliminar toda la línea física del artículo '+fila.codigo+' en localización '+linea.localiza+
-            '? Se eliminarán Conteo 1 y Conteo 2 de esa ubicación. Se conservará la verificación Excel. Esta acción es definitiva.';
+        const texto='ADVERTENCIA: ¿Eliminar la línea de conteo?\n\n'+
+            'Artículo: '+fila.codigo+(fila.descripcion?' - '+fila.descripcion:'')+'\n'+
+            'Localización: '+linea.localiza+'\n'+
+            'Conteo 1: '+(linea.conteo1??'Pendiente')+'\n'+
+            (ultimaToma.requiereConteo2?'Conteo 2: '+(linea.conteo2??'Pendiente')+'\n':'')+'\n'+
+            'Se eliminarán los conteos físicos de esa ubicación. La verificación Excel se conservará. '+
+            'Si hay reconteos pendientes en las ubicaciones afectadas, se cancelarán. '+
+            'Revise los conteos aún no sincronizados de los dispositivos. Esta acción es definitiva.\n\n¿Desea continuar?';
         if(!window.confirm(texto))return;
         eliminandoLinea=true;
         actualizarEstadoAplicacion();actualizarBotonVerificacion();
@@ -1468,6 +1473,14 @@
             actualizarBotonVerificacion();actualizarEstadoAplicacion();
         }
     }
+    function crearBotonEliminarLinea(fila,linea,secuencia) {
+        const boton=document.createElement('button');boton.type='button';
+        boton.className='btn btn-outline-danger btn-sm';boton.textContent='Eliminar línea';
+        boton.dataset.eliminarLinea='1';
+        boton.setAttribute('aria-label','Eliminar línea de '+fila.codigo+' en '+linea.localiza);
+        boton.addEventListener('click',()=>void eliminarLineaDiferencia(fila,linea,secuencia));
+        return boton;
+    }
     function detalleLocalizaciones(fila, secuencia, tr, data) {
         const sub=document.createElement('tr');sub.hidden=true;
         sub.dataset.detalleArticulo=normalizarDif(fila.codigo);
@@ -1489,24 +1502,25 @@
                 linea.usuario])row.insertCell().textContent=valor??'—';
             const asignado=row.insertCell();asignado.dataset.usuarioAsignado='1';asignado.textContent='—';
             row.insertCell().textContent=linea.batch??'—';
-            const boton=document.createElement('button');boton.type='button';
-            boton.className='btn btn-outline-danger btn-sm';boton.textContent='Eliminar línea';
-            boton.dataset.eliminarLinea='1';
-            boton.addEventListener('click',()=>void eliminarLineaDiferencia(fila,linea,secuencia));
-            row.insertCell().append(boton);
+            row.insertCell().append(crearBotonEliminarLinea(fila,linea,secuencia));
         }
         panel.append(tabla);td.append(panel);sub.append(td);
         const accion=document.createElement('td');
         if((fila.localizaciones??[]).length){
             const boton=document.createElement('button');boton.type='button';
-            boton.className='btn btn-outline-secondary btn-sm';boton.textContent='Ver líneas ('+fila.localizaciones.length+')';
+            boton.className='btn btn-outline-secondary btn-sm';boton.textContent='Ver / eliminar líneas ('+fila.localizaciones.length+')';
             boton.dataset.verLineas='1';
             boton.setAttribute('aria-expanded','false');
             boton.addEventListener('click',()=>{
                 sub.hidden=!sub.hidden;boton.setAttribute('aria-expanded',String(!sub.hidden));
                 aplicarFiltroUsuarioDif();
             });
-            accion.append(boton);
+            const acciones=document.createElement('div');acciones.className='d-flex flex-wrap gap-1';
+            acciones.append(boton);
+            // Si hay una sola ubicación, no es necesario abrir el detalle para eliminar.
+            if(fila.localizaciones.length===1)
+                acciones.append(crearBotonEliminarLinea(fila,fila.localizaciones[0],secuencia));
+            accion.append(acciones);
         }else accion.textContent='Sin conteo físico';
         tr.append(accion);
         return sub;

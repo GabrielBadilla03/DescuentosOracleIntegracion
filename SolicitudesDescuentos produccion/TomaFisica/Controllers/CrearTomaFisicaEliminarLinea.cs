@@ -49,9 +49,6 @@ public partial class CrearTomaFisicaController
             if (Normalizar(toma.ESTADO) != "L")
                 return Conflict(new { ok = false, mensaje = "Solo se pueden eliminar líneas de una toma en estado L." });
 
-            if (await _context.Set<INV_TOMA_DIF_ASIG>().AnyAsync(x =>
-                x.SECUENCIA == secuencia && x.FECHA_CONTEO == null, ct))
-                return Conflict(new { ok = false, mensaje = "Hay reconteos pendientes. Termine el reparto antes de eliminar líneas." });
             var codigo = Normalizar(codigoArticulo);
             var diferencias = await CompararExcelAsync(toma, ct);
             if (!diferencias.Any(x => x.Codigo == codigo && x.Diferente))
@@ -106,15 +103,33 @@ public partial class CrearTomaFisicaController
                     destinoExcel = LocalizacionSinRegistroExcel;
                 }
             }
+            // Invalidar solo tareas pendientes de las filas que cambiaron:
+            // la ubicación eliminada y, si corresponde, la receptora del Excel.
+            // Las restantes asignaciones y los reconteos completados se conservan.
+            var ubicacionesAfectadas = new HashSet<string>(StringComparer.Ordinal)
+            {
+                Normalizar(linea.LOCALIZA)
+            };
+            if (destinoExcel != null) ubicacionesAfectadas.Add(Normalizar(destinoExcel));
+
+            var pendientesArticulo = await _context.Set<INV_TOMA_DIF_ASIG>()
+                .Where(x => x.SECUENCIA == secuencia && x.COD_LOTE == LotePredeterminado &&
+                    x.COD_ARTICULO.Trim().ToUpper() == codigo && !x.FECHA_CONTEO.HasValue)
+                .ToListAsync(ct);
+            var canceladas = pendientesArticulo.Where(x => ubicacionesAfectadas.Contains(Normalizar(x.LOCALIZA))).ToList();
+            _context.Set<INV_TOMA_DIF_ASIG>().RemoveRange(canceladas);
+
             if (!conservarSoloExcel) _context.INV_DETTOMAFIs.Remove(linea);
             await _context.SaveChangesAsync(ct);
             var resumen = await ObtenerResumenConteosAsync(toma, ct);
             await tx.CommitAsync(ct);
-            logger.LogInformation("Administrador {Usuario} eliminó detalle físico toma {Secuencia}, artículo {Articulo}, localización {Localiza}. Destino Excel: {Destino}",
-                User.Identity?.Name, secuencia, codigoArticulo, localiza, destinoExcel);
+            logger.LogInformation("Administrador {Usuario} eliminó detalle físico toma {Secuencia}, artículo {Articulo}, localización {Localiza}. Destino Excel: {Destino}. Asignaciones pendientes canceladas: {Canceladas}",
+                User.Identity?.Name, secuencia, codigoArticulo, localiza, destinoExcel, canceladas.Count);
             return Json(new { ok = true,
                 mensaje = $"Línea física {codigoArticulo} / {localiza} eliminada." +
-                    (destinoExcel == null ? "" : $" Verificación Excel conservada en {destinoExcel}."),
+                    (destinoExcel == null ? "" : $" Verificación Excel conservada en {destinoExcel}.") +
+                    (canceladas.Count == 0 ? "" : $" Se cancelaron {canceladas.Count} asignaciones pendientes de las ubicaciones afectadas."),
+                canceladas = canceladas.Count,
                 toma = CrearRespuestaConsulta(toma, acceso.Bodega!, resumen) });
         }
         catch (OperationCanceledException) { throw; }
