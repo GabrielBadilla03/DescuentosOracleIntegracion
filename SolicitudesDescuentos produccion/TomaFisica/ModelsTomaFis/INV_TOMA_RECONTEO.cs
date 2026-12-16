@@ -14,6 +14,7 @@ public sealed class INV_TOMA_DIF_ASIG
     public string COD_LOTE { get; set; } = null!;
     public string COD_ARTICULO { get; set; } = null!;
     public string LOCALIZA { get; set; } = null!;
+    public string? LOCALIZA_RESULTADO { get; set; }
     public string COD_USUARIO { get; set; } = null!;
     public string? USUARIO_ORIGINAL { get; set; }
     public string MODO { get; set; } = null!;

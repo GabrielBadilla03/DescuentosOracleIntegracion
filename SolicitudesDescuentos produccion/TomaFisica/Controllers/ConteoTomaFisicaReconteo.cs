@@ -9,6 +9,10 @@ namespace TomaFisica.Controllers;
 
 public partial class ConteoTomaFisicaController
 {
+    private static bool RequiereLocalizar(INV_TOMA_DIF_ASIG tarea) =>
+        !tarea.T1_ORIGINAL.HasValue && !tarea.T2_ORIGINAL.HasValue &&
+        (Normalizar(tarea.LOCALIZA) is "001" or "999");
+
     private async Task<IActionResult> PrepararReconteoCiegoAsync(INV_TOMAFI toma, INV_BODEGA bodega,
         string usuario, CancellationToken ct)
     {
@@ -18,7 +22,7 @@ public partial class ConteoTomaFisicaController
             .OrderBy(x=>x.LOCALIZA).ThenBy(x=>x.COD_ARTICULO).ToListAsync(ct);
         if(!await _context.Set<INV_TOMA_USUARIO>().AsNoTracking().AnyAsync(x=>
             x.SECUENCIA==toma.SECUENCIA&&x.COD_USUARIO.Trim().ToUpper()==user&&x.ACTIVO=="S",ct))
-            return Forbid();
+            return StatusCode(403,new {ok=false,mensaje="Esta toma ya tiene reparto y usted no participa."});
         var modo=Normalizar(toma.TIPO) is "2" or "3"?"2":"1";
         var codigos=asignadas.Select(x=>Normalizar(x.COD_ARTICULO)).ToHashSet();
         var master=await _context.INV_ARTICULOs.AsNoTracking()
@@ -34,10 +38,13 @@ public partial class ConteoTomaFisicaController
             bodega=Normalizar(toma.COD_BODEGA),descripcionBodega=bodega.DES_BODEGA?.Trim()??"",
             articulos,codigos=barras.Where(x=>codigos.Contains(Normalizar(x.COD_ARTICULO)))
                 .Select(x=>new {articulo=Normalizar(x.COD_ARTICULO),barras=Normalizar(x.COD_BARRAS)}).ToList(),
-            localizaciones=asignadas.Select(x=>Normalizar(x.LOCALIZA)).Distinct().ToList(),
+            localizaciones=asignadas.Where(x=>!RequiereLocalizar(x)||x.FECHA_CONTEO.HasValue)
+                .Select(x=>Normalizar(x.LOCALIZA_RESULTADO??x.LOCALIZA)).Distinct().ToList(),
             detalles=Array.Empty<object>(),origenes=Array.Empty<object>(),batches=Array.Empty<object>(),
             asignaciones=asignadas.Select(x=>new {idAsignacion=x.ID_ASIGNACION,articulo=Normalizar(x.COD_ARTICULO),
-                localiza=Normalizar(x.LOCALIZA),completa=x.FECHA_CONTEO.HasValue}).ToList()});
+                localiza=RequiereLocalizar(x)&&!x.FECHA_CONTEO.HasValue?"":Normalizar(x.LOCALIZA_RESULTADO??x.LOCALIZA),
+                requiereLocalizacion=RequiereLocalizar(x)&&!x.FECHA_CONTEO.HasValue,
+                modo=x.MODO,completa=x.FECHA_CONTEO.HasValue}).ToList()});
     }
 
     private async Task<IActionResult> SincronizarReconteoCiegoAsync(OperacionConteoOffline op, string usuario,
@@ -56,11 +63,13 @@ public partial class ConteoTomaFisicaController
                 x.ID_ASIGNACION==id&&x.SECUENCIA==op.Secuencia,ct);
             if(tarea==null||Normalizar(tarea.COD_USUARIO)!=Normalizar(usuario))
                 return Conflict(new {ok=false,mensaje="La asignación no está disponible para este usuario. Descargue la toma nuevamente."});
-            if(Normalizar(op.Modo)!=tarea.MODO || Normalizar(op.Localiza)!=Normalizar(tarea.LOCALIZA)||
-                Normalizar(op.CodigoArticulo)!=Normalizar(tarea.COD_ARTICULO))
+            var localizar=RequiereLocalizar(tarea);
+            var destino=Normalizar(op.Localiza);
+            if(Normalizar(op.Modo)!=tarea.MODO || Normalizar(op.CodigoArticulo)!=Normalizar(tarea.COD_ARTICULO) ||
+                (!localizar && destino!=Normalizar(tarea.LOCALIZA)))
                 return Conflict(new {ok=false,mensaje="La operación no coincide con la asignación."});
             if(tarea.FECHA_CONTEO.HasValue)
-                return tarea.ID_OPERACION==envio&&tarea.CANTIDAD==cantidad
+                return tarea.ID_OPERACION==envio&&tarea.CANTIDAD==cantidad&&destino==Normalizar(tarea.LOCALIZA_RESULTADO??tarea.LOCALIZA)
                     ? Json(new {ok=true,repetido=true,mensaje="Reconteo ya confirmado."})
                     : Conflict(new {ok=false,mensaje="La asignación ya fue completada."});
             var validacion=await ObtenerTomaValidaAsync(op.Secuencia,tarea.MODO,ct,permitirReconteo:true);
@@ -69,6 +78,13 @@ public partial class ConteoTomaFisicaController
                 x.COD_USUARIO==tarea.COD_USUARIO&&x.ACTIVO=="S",ct);
             if(!activos)return Conflict(new {ok=false,mensaje="El usuario ya no participa en esta toma."});
             var codigo=Normalizar(tarea.COD_ARTICULO);var loc=Normalizar(tarea.LOCALIZA);
+            if(localizar)
+            {
+                if(destino.Length==0||destino=="999")
+                    return BadRequest(new {ok=false,mensaje="Indique una localización física válida, distinta de 999."});
+                var validaLoc=await ValidarLocalizacionAsync(validacion.Toma!,destino,ct);
+                if(!validaLoc.Ok)return BadRequest(new {ok=false,mensaje=validaLoc.Mensaje});
+            }
             await BloquearDetalleAsync(op.Secuencia,loc,codigo,ct);
             var detalle=await _context.INV_DETTOMAFIs.SingleOrDefaultAsync(x=>x.SECUENCIA==op.Secuencia&&
                 x.COD_LOTE==tarea.COD_LOTE&&x.COD_ARTICULO==tarea.COD_ARTICULO&&x.LOCALIZA==tarea.LOCALIZA,ct);
@@ -81,10 +97,39 @@ public partial class ConteoTomaFisicaController
                 x.COD_ARTICULO.Trim().ToUpper()==codigo&&x.LOCALIZA.Trim().ToUpper()==loc&&
                 x.USUARIO.Trim().ToUpper()==user&&(x.MODO=="1"||x.MODO=="2"),ct))
                 return Conflict(new {ok=false,mensaje="No puede recontar una línea que ya registró."});
+            if(tarea.MODO=="2"&&!detalle.CONTEO1.HasValue)
+                return Conflict(new {ok=false,mensaje="Primero debe completarse Conteo 1."});
+            var anterior=tarea.MODO=="1"?detalle.CONTEO1:detalle.CONTEO2;
+            if(localizar && destino!=loc)
+            {
+                // No cambiar una clave rastreada por EF: mover los datos a una
+                // nueva fila sin duplicar CONTEO3 ni sobrescribir otra captura.
+                await BloquearDetalleAsync(op.Secuencia,destino,codigo,ct);
+                if(await _context.INV_DETTOMAFIs.AnyAsync(x=>x.SECUENCIA==op.Secuencia&&x.COD_LOTE==tarea.COD_LOTE&&
+                    x.COD_ARTICULO.Trim().ToUpper()==codigo&&x.LOCALIZA.Trim().ToUpper()==destino,ct))
+                    return Conflict(new {ok=false,mensaje="Ya existe un detalle de este artículo en la ubicación encontrada. Consulte al administrador."});
+                var nueva=new INV_DETTOMAFI{
+                    SECUENCIA=detalle.SECUENCIA,COD_LOTE=detalle.COD_LOTE,COD_ARTICULO=detalle.COD_ARTICULO,LOCALIZA=destino,
+                    CONTEO1=detalle.CONTEO1,CONTEO2=detalle.CONTEO2,CONTEO3=detalle.CONTEO3,COD_USUARIO=detalle.COD_USUARIO,
+                    CAN_EXISTE=detalle.CAN_EXISTE,COSTO=detalle.COSTO,LOCAL1=detalle.LOCAL1,REPLICA1=detalle.REPLICA1,
+                    ORIGEN=detalle.ORIGEN,BATCH=detalle.BATCH,FECHALOTE=detalle.FECHALOTE,RESERVA=detalle.RESERVA};
+                _context.INV_DETTOMAFIs.Remove(detalle);
+                _context.INV_DETTOMAFIs.Add(nueva);detalle=nueva;
+            }
+            RegistrarPrimerUsuarioConteo(detalle,usuario,tarea.MODO);
             if(tarea.MODO=="1")detalle.CONTEO1=cantidad;
             else if(tarea.MODO=="2")detalle.CONTEO2=cantidad;
             else return Conflict(new {ok=false,mensaje="Etapa inválida."});
-            // Conservar COD_USUARIO, CONTEO3, CAN_EXISTE, origen, batch.
+            if(localizar)
+            {
+                await AsegurarLocalizacionAsync(validacion.Toma!,destino,ct);
+                tarea.LOCALIZA_RESULTADO=destino;
+            }
+            // Registrar la primera captura de una etapa faltante, para que la
+            // siguiente ronda pueda excluir a quien realmente la realizó.
+            if(!anterior.HasValue)
+                await AuditarConteoWebAsync(op.Secuencia,tarea.MODO,destino,codigo,usuario,cantidad,ct);
+            // Conservar el usuario previo y el Excel; el nuevo autor queda en la asignación.
             tarea.CANTIDAD=cantidad;tarea.ID_OPERACION=envio;tarea.FECHA_CONTEO=DateTime.Now;
             await _context.SaveChangesAsync(ct);await tx.CommitAsync(ct);
             return Json(new {ok=true,mensaje="Reconteo sincronizado correctamente."});

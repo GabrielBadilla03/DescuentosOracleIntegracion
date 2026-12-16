@@ -10,7 +10,7 @@ namespace TomaFisica.Controllers;
 public partial class CrearTomaFisicaController
 {
     private sealed record UsuarioReparto(string Codigo, string Descripcion);
-    private sealed record CandidatoReconteo(INV_DETTOMAFI Detalle, HashSet<string> Autores, bool AutorCompleto);
+    private sealed record CandidatoReconteo(INV_DETTOMAFI Detalle, HashSet<string> Autores, bool AutorCompleto, string Modo, bool SinLocalizacion);
     private sealed record PlanReconteo(List<CandidatoReconteo> Candidatos, int SinUbicacion, int SinAutor);
 
     private async Task<List<UsuarioReparto>> UsuariosRepartoAsync(SeguridadDbContext db, CancellationToken ct)
@@ -42,29 +42,41 @@ public partial class CrearTomaFisicaController
             .Where(x => x.SECUENCIA == toma.SECUENCIA && (x.MODO == "1" || x.MODO == "2")).ToListAsync(ct);
         var audit = auditados.GroupBy(x => (Normalizar(x.COD_ARTICULO), Normalizar(x.LOCALIZA)))
             .ToDictionary(g => g.Key, g => g.ToList());
-        var modo = Normalizar(toma.TIPO) is "2" or "3" ? "2" : "1";
+        var usa2 = Normalizar(toma.TIPO) is "2" or "3";
+        var reconteos = await _context.Set<INV_TOMA_DIF_ASIG>().AsNoTracking()
+            .Where(x=>x.SECUENCIA==toma.SECUENCIA && x.FECHA_CONTEO.HasValue).ToListAsync(ct);
+        var autoresReconteo = reconteos.GroupBy(x=>(Normalizar(x.COD_ARTICULO),Normalizar(x.LOCALIZA_RESULTADO ?? x.LOCALIZA)))
+            .ToDictionary(g=>g.Key,g=>g.Select(x=>Normalizar(x.COD_USUARIO)).ToHashSet());
         var candidatos = new List<CandidatoReconteo>();
         var articulosFisicos=filas.Where(x=>EsFilaFisica(x.LOCALIZA,x.CONTEO1,x.CONTEO2))
             .Select(x=>Normalizar(x.COD_ARTICULO)).ToHashSet();
-        int sinUbicacion = codigos.Count(x=>!articulosFisicos.Contains(x)), sinAutor = 0;
+        int sinUbicacion = 0, sinAutor = 0;
         foreach (var d in filas)
         {
-            if (!EsFilaFisica(d.LOCALIZA,d.CONTEO1,d.CONTEO2)) continue;
-            if (string.IsNullOrWhiteSpace(d.LOCALIZA) || !(modo == "2" ? d.CONTEO2 : d.CONTEO1).HasValue)
-            { sinUbicacion++; continue; }
+            var fisica = EsFilaFisica(d.LOCALIZA,d.CONTEO1,d.CONTEO2);
+            // Solo un encargo de búsqueda por artículo sin detalle físico.
+            if (!fisica && (articulosFisicos.Contains(Normalizar(d.COD_ARTICULO)) || !d.CONTEO3.HasValue ||
+                !ReferenceEquals(d,filas.Where(x=>Normalizar(x.COD_ARTICULO)==Normalizar(d.COD_ARTICULO) && x.CONTEO3.HasValue)
+                    .OrderBy(x=>x.LOCALIZA,StringComparer.Ordinal).First()))) continue;
+            var sinLocalizacion = !fisica;
+            if(sinLocalizacion) sinUbicacion++;
+            // No simular T2 con la misma lectura: T1 pendiente tiene prioridad.
+            var modo = !d.CONTEO1.HasValue ? "1" : usa2 ? "2" : "1";
             audit.TryGetValue((Normalizar(d.COD_ARTICULO),Normalizar(d.LOCALIZA)),out var historial);
             historial ??= new List<AutorConteoAuditado>();
             var autores = historial.Select(x => Normalizar(x.USUARIO)).Where(x => x.Length > 0).ToHashSet(StringComparer.Ordinal);
             var original = Normalizar(d.COD_USUARIO);
             if (original.Length > 0) autores.Add(original);
-            var t1Conocido = original.Length > 0 || historial.Any(x => x.MODO == "1" &&
+            if(autoresReconteo.TryGetValue((Normalizar(d.COD_ARTICULO),Normalizar(d.LOCALIZA)),out var otros))
+                autores.UnionWith(otros);
+            var t1Conocido = !d.CONTEO1.HasValue || original.Length > 0 || historial.Any(x => x.MODO == "1" &&
                 Normalizar(x.USUARIO).Length > 0 && (Normalizar(x.TIPO_OPERACION) is "" or "CONTEO"));
             // Para T2 histórico solo la auditoría permite conocer el segundo autor.
             var t2Conocido = !d.CONTEO2.HasValue || historial.Any(x => x.MODO == "2" &&
                 Normalizar(x.USUARIO).Length > 0 && (Normalizar(x.TIPO_OPERACION) is "" or "CONTEO"));
             bool conocido = t1Conocido && t2Conocido;
             if (!conocido) sinAutor++;
-            candidatos.Add(new CandidatoReconteo(d,autores,conocido));
+            candidatos.Add(new CandidatoReconteo(d,autores,conocido,modo,sinLocalizacion));
         }
         return new PlanReconteo(candidatos,sinUbicacion,sinAutor);
     }
@@ -90,15 +102,15 @@ public partial class CrearTomaFisicaController
         var estadisticas=conteo.Where(x=>x.Key.Length>0).OrderByDescending(x=>x.Value)
             .Select(x=>new { usuario=x.Key, cantidad=x.Value, porcentaje=total==0?0m:Math.Round(100m*x.Value/total,1),
                 alerta=total>0 && 100m*x.Value/total>=30m }).ToList();
-        var clavesTareas=tareas.Select(x=>(Normalizar(x.COD_ARTICULO),Normalizar(x.LOCALIZA))).ToHashSet();
-        var sinAsignar=plan.Candidatos.Where(x=>!clavesTareas.Contains((Normalizar(x.Detalle.COD_ARTICULO),Normalizar(x.Detalle.LOCALIZA))))
-            .Select(x=>new {articulo=x.Detalle.COD_ARTICULO,localiza=x.Detalle.LOCALIZA,
+        var clavesTareas=tareas.Select(x=>(Normalizar(x.COD_ARTICULO),Normalizar(x.LOCALIZA_RESULTADO??x.LOCALIZA),x.MODO)).ToHashSet();
+        var sinAsignar=plan.Candidatos.Where(x=>!clavesTareas.Contains((Normalizar(x.Detalle.COD_ARTICULO),Normalizar(x.Detalle.LOCALIZA),x.Modo)))
+            .Select(x=>new {articulo=x.Detalle.COD_ARTICULO,localiza=x.SinLocalizacion?"Sin localizar":x.Detalle.LOCALIZA,
                 motivo=!x.AutorCompleto?"Autor original no comprobable":
                     !usuarios.Any(u=>seleccion.Contains(Normalizar(u.Codigo))&&!x.Autores.Contains(Normalizar(u.Codigo)))?
                     "No hay participante distinto de los autores":"Pendiente de reparto"}).ToList();
         var resumen=await ObtenerResumenConteosAsync(toma,ct);
         return Json(new {ok=true, estado=Normalizar(toma.ESTADO), total, plan.SinUbicacion, plan.SinAutor, sinAsignar,
-            listo=resumen.Conteo1Completo && (! (Normalizar(toma.TIPO) is "2" or "3") || resumen.Conteo2Completo) &&
+            listo=Normalizar(toma.ESTADO)=="L" &&
                 (!RequiereVerificacionExcel(Normalizar(toma.TIPO)) || resumen.VerificacionCargada),
             usuarios=usuarios.Select(x=>new {codigo=x.Codigo,descripcion=x.Descripcion,
                 seleccionado=seleccion.Contains(Normalizar(x.Codigo)),
@@ -106,7 +118,8 @@ public partial class CrearTomaFisicaController
                 completas=tareas.Count(t=>Normalizar(t.COD_USUARIO)==Normalizar(x.Codigo)&&t.FECHA_CONTEO.HasValue)}),
             estadisticas, pendientes=tareas.Count(x=>!x.FECHA_CONTEO.HasValue), completas=tareas.Count(x=>x.FECHA_CONTEO.HasValue),
             tareas=tareas.OrderBy(x=>x.COD_USUARIO).ThenBy(x=>x.LOCALIZA).ThenBy(x=>x.COD_ARTICULO)
-                .Select(x=>new {usuario=x.COD_USUARIO,articulo=x.COD_ARTICULO,localiza=x.LOCALIZA,modo=x.MODO,
+                .Select(x=>new {usuario=x.COD_USUARIO,articulo=x.COD_ARTICULO,localiza=x.LOCALIZA_RESULTADO??
+                    (!x.T1_ORIGINAL.HasValue&&!x.T2_ORIGINAL.HasValue&&(x.LOCALIZA=="001"||x.LOCALIZA=="999")?"Sin localizar":x.LOCALIZA),modo=x.MODO,
                     completa=x.FECHA_CONTEO.HasValue,cantidad=x.CANTIDAD})});
     }
 
@@ -143,14 +156,13 @@ public partial class CrearTomaFisicaController
             {
                 var resumen=await ObtenerResumenConteosAsync(toma,ct);
                 var tipo=Normalizar(toma.TIPO);
-                if(!resumen.Conteo1Completo || ((tipo is "2" or "3") && !resumen.Conteo2Completo) ||
-                    (RequiereVerificacionExcel(tipo)&&!resumen.VerificacionCargada))
-                    return BadRequest(new {ok=false,mensaje="Complete los conteos y cargue la verificación requerida antes de repartir."});
+                if(RequiereVerificacionExcel(tipo)&&!resumen.VerificacionCargada)
+                    return BadRequest(new {ok=false,mensaje="Cargue la verificación requerida antes de repartir."});
                 plan=await PlanReconteoAsync(toma,ct);
                 var completas=tareas.Where(x=>x.FECHA_CONTEO.HasValue).ToList();
-                var terminadas=completas.Select(x=>(Normalizar(x.COD_ARTICULO),Normalizar(x.LOCALIZA))).ToHashSet();
+                var terminadas=completas.Select(x=>(Normalizar(x.COD_ARTICULO),Normalizar(x.LOCALIZA_RESULTADO??x.LOCALIZA),x.MODO)).ToHashSet();
                 var carga=elegidos.ToDictionary(x=>x.Codigo,x=>completas.Count(t=>Normalizar(t.COD_USUARIO)==Normalizar(x.Codigo)));
-                var candidatos=plan.Candidatos.Where(x=>!terminadas.Contains((Normalizar(x.Detalle.COD_ARTICULO),Normalizar(x.Detalle.LOCALIZA))))
+                var candidatos=plan.Candidatos.Where(x=>!terminadas.Contains((Normalizar(x.Detalle.COD_ARTICULO),Normalizar(x.Detalle.LOCALIZA),x.Modo)))
                     .Select(x=>new { Candidato=x, Elegibles=elegidos.Where(u=>x.AutorCompleto && !x.Autores.Contains(Normalizar(u.Codigo))).Select(u=>u.Codigo).ToList() })
                     .OrderBy(x=>x.Elegibles.Count).ThenBy(x=>x.Candidato.Detalle.LOCALIZA).ThenBy(x=>x.Candidato.Detalle.COD_ARTICULO).ToList();
                 sinAsignar=candidatos.Count(x=>x.Elegibles.Count==0);
@@ -164,7 +176,7 @@ public partial class CrearTomaFisicaController
                     nuevas.Add(new INV_TOMA_DIF_ASIG {
                         ID_ASIGNACION=Guid.NewGuid().ToString("D"),SECUENCIA=secuencia,COD_LOTE=LotePredeterminado,
                         COD_ARTICULO=d.COD_ARTICULO,LOCALIZA=d.LOCALIZA,COD_USUARIO=asignaciones[i],
-                        USUARIO_ORIGINAL=d.COD_USUARIO,MODO=tipo is "2" or "3"?"2":"1",
+                        USUARIO_ORIGINAL=d.COD_USUARIO,MODO=candidatos[i].Candidato.Modo,
                         T1_ORIGINAL=d.CONTEO1,T2_ORIGINAL=d.CONTEO2,T3_ORIGINAL=d.CONTEO3,FECHA_ASIG=DateTime.Now});
                 }
                 // No destruir reparto previo si no se pudo generar ningún trabajo nuevo.
@@ -184,7 +196,7 @@ public partial class CrearTomaFisicaController
             }
             await tx.CommitAsync(ct);
             return Json(new {ok=true,asignadas=nuevas.Count,sinAsignar,
-                mensaje=generar?$"Reparto generado: {nuevas.Count} líneas nuevas; {sinAsignar} sin usuario elegible; {plan!.SinUbicacion} sin conteo físico/localización revisable.": "Usuarios de la toma guardados."});
+                mensaje=generar?$"Reparto generado: {nuevas.Count} líneas nuevas; {sinAsignar} sin usuario elegible; {plan!.SinUbicacion} artículos para localizar (incluidos en el reparto).": "Usuarios de la toma guardados."});
         }
         catch(OperationCanceledException){throw;}
         catch(Exception ex)

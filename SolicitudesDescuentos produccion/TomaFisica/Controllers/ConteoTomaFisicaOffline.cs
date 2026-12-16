@@ -36,6 +36,11 @@ public partial class ConteoTomaFisicaController
         if (string.IsNullOrWhiteSpace(usuario))
             return Unauthorized(new { ok = false, mensaje = "Debe iniciar sesión." });
 
+        // Serializar la preparación con la generación del reparto: nunca
+        // entregar el paquete normal mientras se está activando un reparto.
+        await using var txPreparacion = await _context.Database.BeginTransactionAsync(cancellationToken);
+        if(!await BloquearTomaAsync(secuencia,cancellationToken))
+            return NotFound(new {ok=false,mensaje="La toma no existe."});
         var validacion = await ObtenerTomaValidaAsync(secuencia, modo, cancellationToken, permitirReconteo:true);
         if (!validacion.Ok)
             return BadRequest(new { ok = false, mensaje = validacion.Mensaje });

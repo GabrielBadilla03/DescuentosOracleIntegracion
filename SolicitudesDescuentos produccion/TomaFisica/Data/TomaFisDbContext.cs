@@ -53,6 +53,7 @@ namespace TomaFisica.Data
                 e.Property(x => x.COD_LOTE).HasMaxLength(15).IsUnicode(false);
                 e.Property(x => x.COD_ARTICULO).HasMaxLength(25).IsUnicode(false);
                 e.Property(x => x.LOCALIZA).HasMaxLength(15).IsUnicode(false);
+                e.Property(x => x.LOCALIZA_RESULTADO).HasMaxLength(15).IsUnicode(false);
                 e.Property(x => x.COD_USUARIO).HasMaxLength(30).IsUnicode(false);
                 e.Property(x => x.USUARIO_ORIGINAL).HasMaxLength(30).IsUnicode(false);
                 e.Property(x => x.MODO).HasMaxLength(1).IsUnicode(false);

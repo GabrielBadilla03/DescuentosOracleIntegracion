@@ -39,7 +39,7 @@ public partial class ConteoTomaFisicaController : Controller
     public IActionResult Index() => View();
 
     [HttpGet]
-    public async Task<IActionResult> ListarTomas(string? modo, CancellationToken cancellationToken)
+    public async Task<IActionResult> ListarTomas(string? modo, CancellationToken cancellationToken, bool capturaWeb = false)
     {
         var modoKey = NormalizarModo(modo);
         if (modoKey == null)
@@ -73,6 +73,18 @@ public partial class ConteoTomaFisicaController : Controller
             query = query.Where(x => x.TIPO.Trim().ToUpper() == "2" || x.TIPO.Trim().ToUpper() == "3");
         if (modoKey == "3")
             return Json(new { ok = true, tomas = Array.Empty<object>(), mensaje = "La verificación se carga por Excel en Crear / Aplicar toma física." });
+
+        // En las descargas, un reparto generado restringe la visibilidad
+        // a sus participantes activos, incluso si el usuario es AM.
+        // Solo la pantalla de captura administrativa solicita el bypass.
+        if (!(capturaWeb && EsAdministradorConteoWeb))
+        {
+            var usuario=Normalizar(User.FindFirst(ClaimTypes.NameIdentifier)?.Value);
+            var repartos=_context.Set<INV_TOMA_DIF_ASIG>();
+            var participantes=_context.Set<INV_TOMA_USUARIO>();
+            query=query.Where(t=>!repartos.Any(r=>r.SECUENCIA==t.SECUENCIA) ||
+                participantes.Any(u=>u.SECUENCIA==t.SECUENCIA&&u.ACTIVO=="S"&&u.COD_USUARIO.Trim().ToUpper()==usuario));
+        }
 
         var tomasDb = await query.OrderByDescending(x => x.SECUENCIA)
             .Select(x => new { x.SECUENCIA, x.COD_BODEGA, x.FEC_MOVTO, x.ESTADO, x.TIPO, x.OBSERVACION })

@@ -49,7 +49,7 @@
     const compararUbicacion=(a,b)=>upper(a).localeCompare(upper(b),'es',{numeric:true,sensitivity:'base'}) ||
         upper(a).localeCompare(upper(b),'es');
     function ordenarReconteos(tareas){
-        return tareas.slice().sort((a,b)=>compararUbicacion(a.localiza,b.localiza)||
+        return tareas.slice().sort((a,b)=>Number(!!a.requiereLocalizacion)-Number(!!b.requiereLocalizacion)||compararUbicacion(a.localiza,b.localiza)||
             compararUbicacion(a.articulo,b.articulo));
     }
     function filtrarPreparacionesPorConsecutivo(lista,valor){
@@ -496,7 +496,7 @@
         for(const tarea of visibles){
             const op=ops.get(tarea.idAsignacion), completa=tarea.completa||op?.estado==='sincronizado';
             const item=document.createElement('div');item.className='consulta-item';
-            const loc=document.createElement('strong');loc.textContent='Localización: '+tarea.localiza;
+            const loc=document.createElement('strong');loc.textContent=tarea.requiereLocalizacion?'Sin localizar — buscar artículo':'Localización: '+tarea.localiza;
             const art=document.createElement('div');art.className='consulta-articulo';art.textContent=tarea.articulo;
             const desc=document.createElement('div');desc.textContent=articulos.get(upper(tarea.articulo))?.descripcion||'';
             item.append(loc,art,desc);
@@ -509,6 +509,15 @@
                 meta.className='text-muted';
                 meta.textContent='Múltiplo de caja: '+(multiplo??'No descargado');
                 const form=document.createElement('form');form.autocomplete='off';form.noValidate=true;
+                let ubicacion=null;
+                if(tarea.requiereLocalizacion){
+                    const label=document.createElement('label');label.textContent='Localización encontrada';
+                    ubicacion=document.createElement('input');ubicacion.className='form-control text-uppercase';
+                    ubicacion.maxLength=15;ubicacion.autocomplete='off';ubicacion.enterKeyHint='next';
+                    ubicacion.placeholder='Escanee o digite la localización';ubicacion.value=op?.localiza??'';
+                    ubicacion.dataset.reconteoLocaliza=tarea.idAsignacion;
+                    form.append(label,ubicacion);
+                }
                 const camposCantidad=document.createElement('div');camposCantidad.className='reconteo-cantidades';
                 const campoCajas=document.createElement('div'),campoFinal=document.createElement('div');
                 const labelCajas=document.createElement('label');labelCajas.textContent='Cantidad (cajas)';
@@ -527,6 +536,9 @@
                 const nota=document.createElement('small');nota.textContent=op?op.estado+' · '+(op.ultimoError||'Pendiente de enviar'):'Diferencia asignada';
                 const bloqueado=op&&['incierto','conflicto'].includes(op.estado);
                 entrada.disabled=!!bloqueado;cajas.disabled=!!bloqueado;boton.disabled=!!bloqueado;
+                if(ubicacion){ubicacion.disabled=!!bloqueado;ubicacion.addEventListener('keydown',e=>{
+                    if(e.key==='Enter'||e.keyCode===13){e.preventDefault();cajas.focus();}
+                });}
                 const clave=snapshot.clave;
                 let guardandoFila=false;
                 function calcularFinal(){
@@ -538,8 +550,14 @@
                 }
                 const guardar=async()=>{
                     if(guardandoFila||bloqueado||bloquearCambioToma()||snapshot?.clave!==clave)return;
-                    let cantidad, cantidadCajas;
+                    let cantidad, cantidadCajas, locEncontrada='';
                     try{
+                        if(ubicacion){
+                            locEncontrada=upper(ubicacion.value);
+                            if(!locEncontrada||locEncontrada.length>15||locEncontrada==='999'){
+                                ubicacion.focus();throw new Error('Indique una localización física válida, distinta de 999.');
+                            }
+                        }
                         cantidadCajas=cajas.value.trim().replace(',','.');
                         if(cantidadCajas&&!cantidadValida(cantidadCajas))throw new Error('Cantidad de cajas inválida.');
                         if(!entrada.value.trim())calcularFinal();
@@ -548,17 +566,17 @@
                     }catch(e){nota.textContent=e.message;return;}
                     guardandoFila=true;guardandoLocal=true;boton.disabled=true;entrada.readOnly=true;cajas.readOnly=true;
                     try{
-                        await DB.guardarReconteo(clave,tarea.idAsignacion,cantidad,cantidadCajas);
+                        await DB.guardarReconteo(clave,tarea.idAsignacion,cantidad,cantidadCajas,locEncontrada);
                         // Actualiza el listado solo tras confirmar la escritura en IndexedDB.
                         await refrescarFilas();
                         if(snapshot?.clave===clave&&!$('pasoConsulta').hidden){
-                            mensaje('mensajeConsultaLocal',tarea.articulo+' · '+tarea.localiza+' guardado localmente: '+cantidad+' unidades. Pendiente de sincronizar.','ok');
+                            mensaje('mensajeConsultaLocal',tarea.articulo+' · '+(locEncontrada||tarea.localiza)+' guardado localmente: '+cantidad+' unidades. Pendiente de sincronizar.','ok');
                             const indice=visibles.findIndex(t=>t.idAsignacion===tarea.idAsignacion);
                             const pendientes=new Set(filas.filter(x=>x.tipoOperacion==='RECONTEO').map(x=>x.idAsignacion));
                             const campos=[...lista.querySelectorAll('input[data-reconteo-cajas]')];
                             const siguiente=visibles.slice(indice+1).find(t=>!t.completa&&!pendientes.has(t.idAsignacion)&&campos.some(c=>c.dataset.reconteoCajas===t.idAsignacion&&!c.disabled));
                             const destino=campos.find(c=>c.dataset.reconteoCajas===(siguiente?.idAsignacion||tarea.idAsignacion));
-                            if(destino) enfocarReconteo(destino);
+                            if(destino) enfocarReconteo([...lista.querySelectorAll('input[data-reconteo-localiza]')].find(c=>c.dataset.reconteoLocaliza===destino.dataset.reconteoCajas)||destino);
                         }
                     }catch(e){nota.textContent=e.message;entrada.focus();}
                     finally{guardandoFila=false;guardandoLocal=false;boton.disabled=!!bloqueado;entrada.readOnly=false;cajas.readOnly=false;}

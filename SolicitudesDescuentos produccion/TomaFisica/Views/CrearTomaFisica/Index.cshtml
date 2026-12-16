@@ -521,7 +521,7 @@
                             <button id="btnActualizarReparto" class="btn btn-outline-secondary btn-sm" type="button">Actualizar reparto</button>
                         </div>
                     </div>
-                    <p class="small text-muted mt-2 mb-1">Agregue los usuarios que realizarán la revisión. Después de completar los conteos y cargar la verificación, genere un reparto equilibrado. Solo participan los usuarios agregados; no se asignan líneas a sus autores. Si un participante originó el 30% o más de las diferencias, se mostrará una advertencia.</p>
+                    <p class="small text-muted mt-2 mb-1">Agregue los usuarios que realizarán la revisión. Después de cargar la verificación (si aplica), genere un reparto equilibrado que incluye conteos pendientes y artículos sin localizar. Si faltan T1 y T2, complete primero T1 y genere otra ronda para T2. Solo participan los usuarios agregados; no se asignan líneas a sus autores. Si un participante originó el 30% o más de las diferencias, se mostrará una advertencia.</p>
                     <div id="alertaReparto" role="status" class="small"></div>
                      <div id="alertasUsuariosSeleccionados" class="alert alert-warning py-2 mt-2" role="alert" hidden></div>
                     <div class="table-responsive mt-2">
@@ -1251,10 +1251,10 @@
             const alertas=(data.estadisticas||[]).filter(x=>x.alerta);
             const mensaje='Líneas con diferencias: '+data.total+' · Pendientes: '+data.pendientes+
                 ' · Completadas: '+data.completas+' · Sin asignar: '+(data.sinAsignar||[]).length+' · Sin autor comprobable: '+data.sinAutor+
-                ' · Sin localización/conteo físico revisable: '+data.sinUbicacion+'.'+
+                ' · Artículos para localizar: '+data.sinUbicacion+'.'+
                 (alertas.length?' Atención: '+alertas.map(x=>x.usuario+' ('+x.porcentaje+'%)').join(', ')+
                     '. Revise si desea excluir estos usuarios antes de generar el reparto.':'')+
-                (!data.listo?' Complete conteos y verificación antes de repartir.':'');
+                (!data.listo?' Cargue la verificación requerida antes de repartir.':'');
             porId('alertaReparto').textContent=mensaje;
             porId('alertaReparto').className=alertas.length?'alert alert-warning py-2 mt-2':'small text-muted mt-2';
         }catch(e){if(version===versionReparto&&secuencia===secuenciaConsulta)mostrarMensaje(porId('mensajeReparto'),e.message,'error');}

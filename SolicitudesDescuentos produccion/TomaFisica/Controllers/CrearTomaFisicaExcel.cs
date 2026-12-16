@@ -359,7 +359,7 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
             var c1 = TotalCompleto(fisicos.Select(x => x.CONTEO1));
             var c2 = usa2 ? TotalCompleto(fisicos.Select(x => x.CONTEO2)) : null;
             var c3 = usa3 ? TotalCompleto(verificacion.Select(x => x.CONTEO3)) : null;
-            var diferencia = (usa2 && (!c1.HasValue || !c2.HasValue || c1 != c2))
+            var diferencia = (!c1.HasValue) || (usa2 && (!c2.HasValue || c1 != c2))
                 || (cargada && (!c1.HasValue || !c3.HasValue || c1 != c3 ||
                     (usa2 && (!c2.HasValue || c2 != c3))));
             catalogo.TryGetValue(g.Key,out var articulo);

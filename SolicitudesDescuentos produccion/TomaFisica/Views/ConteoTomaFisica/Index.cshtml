@@ -310,7 +310,7 @@
         selectToma.innerHTML = '<option value="">Cargando tomas...</option>';
         mensaje(mensajeToma, '');
         try {
-            const respuesta = await fetch(`${urlListarTomas}?${params({modo})}`, { headers: {Accept:'application/json'} });
+            const respuesta = await fetch(`${urlListarTomas}?${params({modo,capturaWeb:true})}`, { headers: {Accept:'application/json'} });
             const data = await leerJson(respuesta);
             if (!respuesta.ok || data?.ok !== true) throw new Error(errorServidor(data, 'No fue posible cargar las tomas.'));
             if (v !== versionToma) return;

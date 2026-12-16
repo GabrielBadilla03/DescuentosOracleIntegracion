@@ -101,7 +101,7 @@ public partial class CrearTomaFisicaController
                 int c=1;
                 tiposArticulo.TryGetValue(Normalizar(t.COD_ARTICULO),out var tipoArticulo);
                 auditoria.Cell(r,c++).Value=CodigoExportadoFinal(t.COD_ARTICULO,tipoArticulo);
-                auditoria.Cell(r,c++).Value=t.LOCALIZA;
+                auditoria.Cell(r,c++).Value=t.LOCALIZA_RESULTADO??t.LOCALIZA;
                 auditoria.Cell(r,c++).Value=t.USUARIO_ORIGINAL??"";
                 auditoria.Cell(r,c++).Value=t.COD_USUARIO;
                 auditoria.Cell(r,c++).Value="T"+t.MODO;
