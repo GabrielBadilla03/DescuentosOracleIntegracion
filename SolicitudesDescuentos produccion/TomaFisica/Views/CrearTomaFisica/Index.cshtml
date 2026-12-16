@@ -275,6 +275,17 @@
             grid-template-columns: 1fr;
         }
     }
+    #dialogUsuariosReparto {
+        width: min(760px, 94vw);
+        max-height: 85vh;
+        border: 1px solid #dee2e6;
+        border-radius: 10px;
+        padding: 16px;
+        box-shadow: 0 12px 48px rgba(0,0,0,.24);
+    }
+    #dialogUsuariosReparto::backdrop { background: rgba(0,0,0,.45); }
+    #resultadosUsuariosReparto { max-height: 48vh; overflow: auto; }
+    #dialogUsuariosReparto .table { font-size: .9rem; }
 </style>
 
 <div class="crear-toma-page">
@@ -490,17 +501,44 @@
                 <div id="panelReparto" class="border rounded p-3 mt-3">
                     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
                         <div class="fw-bold">Usuarios de la toma y reparto de reconteos</div>
-                        <button id="btnActualizarReparto" class="btn btn-outline-secondary btn-sm" type="button">Actualizar reparto</button>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button id="btnAgregarUsuarioReparto" class="btn btn-outline-danger btn-sm" type="button" disabled>Agregar usuario</button>
+                            <button id="btnActualizarReparto" class="btn btn-outline-secondary btn-sm" type="button">Actualizar reparto</button>
+                        </div>
                     </div>
-                    <p class="small text-muted mt-2 mb-1">Seleccione los usuarios participantes. Después de completar los conteos y cargar la verificación, genere un reparto equilibrado de las líneas con diferencias. Solo participan los usuarios marcados; no se asignan líneas a sus autores. Si un seleccionado originó el 30% o más de las líneas con diferencias, se mostrará una advertencia.</p>
+                    <p class="small text-muted mt-2 mb-1">Agregue los usuarios que realizarán la revisión. Después de completar los conteos y cargar la verificación, genere un reparto equilibrado. Solo participan los usuarios agregados; no se asignan líneas a sus autores. Si un participante originó el 30% o más de las diferencias, se mostrará una advertencia.</p>
                     <div id="alertaReparto" role="status" class="small"></div>
                      <div id="alertasUsuariosSeleccionados" class="alert alert-warning py-2 mt-2" role="alert" hidden></div>
                     <div class="table-responsive mt-2">
                         <table class="table table-sm align-middle">
-                            <thead><tr><th>Participa</th><th>Usuario</th><th>Descripción</th><th>Origen de diferencias</th><th>Asignadas</th><th>Completadas</th></tr></thead>
+                            <thead><tr><th>Usuario</th><th>Descripción</th><th>Origen de diferencias</th><th>Asignadas</th><th>Completadas</th><th>Acción</th></tr></thead>
                             <tbody id="usuariosReparto"></tbody>
                         </table>
                     </div>
+                    <div id="cantidadUsuariosReparto" class="small text-muted mb-2" role="status">0 usuarios agregados</div>
+                    <dialog id="dialogUsuariosReparto" aria-labelledby="tituloDialogUsuariosReparto">
+                        <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
+                            <h5 id="tituloDialogUsuariosReparto" class="mb-0">Agregar usuarios para revisión</h5>
+                            <button id="btnCerrarUsuariosReparto" type="button" class="btn-close" aria-label="Cerrar"></button>
+                        </div>
+                        <label for="buscarUsuarioReparto" class="form-label">Buscar por código o descripción</label>
+                        <input id="buscarUsuarioReparto" type="search" class="form-control mb-2" placeholder="Digite código o nombre del usuario" autocomplete="off" maxlength="100" />
+                        <div id="resumenBusquedaUsuariosReparto" class="small text-muted mb-2" role="status"></div>
+                        <div id="avisoPopupUsuariosReparto" class="alert alert-warning py-2" role="alert" hidden></div>
+                        <div class="table-responsive" id="resultadosUsuariosReparto">
+                            <table class="table table-sm align-middle mb-0">
+                                <thead><tr><th>Código</th><th>Descripción</th><th>Origen de diferencias</th><th>Acción</th></tr></thead>
+                                <tbody id="listaUsuariosDisponiblesReparto"></tbody>
+                            </table>
+                        </div>
+                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mt-3">
+                            <div class="d-flex align-items-center gap-2">
+                                <button id="btnPaginaAnteriorUsuarios" type="button" class="btn btn-outline-secondary btn-sm">Anterior</button>
+                                <button id="btnPaginaSiguienteUsuarios" type="button" class="btn btn-outline-secondary btn-sm">Siguiente</button>
+                            </div>
+                            <button id="btnTerminarUsuariosReparto" type="button" class="btn btn-danger">Listo</button>
+                        </div>
+                    </dialog>
                     <div class="d-flex flex-wrap gap-2">
                         <button id="btnGuardarUsuariosToma" type="button" class="btn btn-outline-danger btn-sm">Guardar usuarios</button>
                         <button id="btnGenerarReparto" type="button" class="btn btn-danger btn-sm">Generar reparto</button>
@@ -598,6 +636,11 @@
     let cargandoExcel = false, versionDiferencias = 0, ultimaToma = null, aplicando = false, eliminandoLinea = false;
     let diferenciasListas = false, filasActuales = [];
     let repartoActual=null, versionReparto=0, secuenciaReparto=0, guardandoReparto=false, cargandoReparto=false;
+    const usuariosElegidosReparto=new Map();
+    let secuenciaElegidosReparto=0, seleccionRepartoModificada=false, paginaUsuariosReparto=1;
+    const tamPaginaUsuariosReparto=40;
+    const claveUsuarioReparto=v=>String(v??'').trim().toUpperCase();
+    const textoBusquedaUsuario=v=>claveUsuarioReparto(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'');
     const selecciones = new Map();
     function puedeSeleccionar() {
         return ultimaToma?.estado === 'L' &&
@@ -974,23 +1017,113 @@
         }
     }
 
+    function repartoEditable(){
+        return !guardandoReparto&&!cargandoReparto&&!aplicando&&!eliminandoLinea&&!cargandoExcel&&
+            secuenciaReparto===secuenciaConsulta&&!!repartoActual&&ultimaToma?.estado==='L';
+    }
     function estadoReparto() {
-        const bloqueado=guardandoReparto||cargandoReparto||aplicando||eliminandoLinea||cargandoExcel||
-            secuenciaReparto!==secuenciaConsulta||!repartoActual;
-        porId('btnGuardarUsuariosToma').disabled=bloqueado||ultimaToma?.estado!=='L';
-        porId('btnGenerarReparto').disabled=bloqueado||ultimaToma?.estado!=='L'||!repartoActual?.listo;
-        for(const check of porId('usuariosReparto').querySelectorAll('input'))check.disabled=bloqueado||ultimaToma?.estado!=='L';
+        const editable=repartoEditable();
+        porId('btnAgregarUsuarioReparto').disabled=!editable;
+        porId('btnGuardarUsuariosToma').disabled=!editable;
+        porId('btnGenerarReparto').disabled=!editable||!repartoActual?.listo||!usuariosElegidosReparto.size;
+        for(const b of porId('usuariosReparto').querySelectorAll('button'))b.disabled=!editable;
+        if(!editable&&porId('dialogUsuariosReparto').open)porId('dialogUsuariosReparto').close();
+    }
+    function estadisticasUsuariosReparto(){
+        return new Map((repartoActual?.estadisticas||[]).map(x=>[claveUsuarioReparto(x.usuario),x]));
     }
     function actualizarAlertasSeleccionadas(){
-        const elegidos=new Set([...porId('usuariosReparto').querySelectorAll('input:checked')].map(x=>String(x.value).trim().toUpperCase()));
-        const alertas=(repartoActual?.estadisticas||[]).filter(x=>x.alerta&&elegidos.has(x.usuario));
+        const alertas=(repartoActual?.estadisticas||[]).filter(x=>x.alerta&&usuariosElegidosReparto.has(claveUsuarioReparto(x.usuario)));
         const el=porId('alertasUsuariosSeleccionados');
         el.hidden=!alertas.length;
         el.textContent=alertas.length?'Usuarios seleccionados con 30% o más de diferencias: '+alertas.map(x=>x.usuario+' ('+x.porcentaje+'%)').join(', ')+'. Puede quitarlos antes de generar.':'';
     }
+    function mostrarOrigenUsuarioReparto(tr,st){
+        const td=tr.insertCell();
+        td.textContent=st?st.cantidad+' ('+st.porcentaje+'%)':'0';
+        if(st?.alerta)td.className='text-danger fw-bold';
+    }
+    function renderizarUsuariosElegidos(){
+        const tbody=porId('usuariosReparto'),estad=estadisticasUsuariosReparto();
+        tbody.replaceChildren();
+        for(const u of usuariosElegidosReparto.values()){
+            const tr=tbody.insertRow();
+            tr.insertCell().textContent=u.codigo;
+            tr.insertCell().textContent=u.descripcion;
+            mostrarOrigenUsuarioReparto(tr,estad.get(claveUsuarioReparto(u.codigo)));
+            tr.insertCell().textContent=u.asignadas??0;
+            tr.insertCell().textContent=u.completas??0;
+            const quitar=document.createElement('button');quitar.type='button';
+            quitar.className='btn btn-outline-danger btn-sm';quitar.textContent='Quitar';
+            quitar.addEventListener('click',()=>{
+                if(!repartoEditable())return;
+                usuariosElegidosReparto.delete(claveUsuarioReparto(u.codigo));
+                seleccionRepartoModificada=true;renderizarUsuariosElegidos();
+            });
+            tr.insertCell().append(quitar);
+        }
+        if(!usuariosElegidosReparto.size){
+            const td=tbody.insertRow().insertCell();td.colSpan=6;td.className='text-center text-muted py-3';
+            td.textContent='No hay usuarios agregados. Pulse Agregar usuario.';
+        }
+        porId('cantidadUsuariosReparto').textContent=usuariosElegidosReparto.size+' usuarios agregados'+
+            (seleccionRepartoModificada?' · Cambios sin guardar':'');
+        actualizarAlertasSeleccionadas();estadoReparto();
+    }
+    function filtrarUsuariosReparto(usuarios,consulta,elegidos){
+        const palabras=textoBusquedaUsuario(consulta).split(/\s+/).filter(Boolean);
+        return usuarios.filter(u=>!elegidos.has(claveUsuarioReparto(u.codigo))&&
+            palabras.every(p=>textoBusquedaUsuario(u.codigo+' '+(u.descripcion??'')).includes(p)));
+    }
+    function renderizarBusquedaUsuarios(){
+        const tbody=porId('listaUsuariosDisponiblesReparto'),estad=estadisticasUsuariosReparto();
+        const lista=filtrarUsuariosReparto(repartoActual?.usuarios||[],porId('buscarUsuarioReparto').value,usuariosElegidosReparto);
+        const paginas=Math.max(1,Math.ceil(lista.length/tamPaginaUsuariosReparto));
+        paginaUsuariosReparto=Math.max(1,Math.min(paginaUsuariosReparto,paginas));
+        const desde=(paginaUsuariosReparto-1)*tamPaginaUsuariosReparto;
+        tbody.replaceChildren();
+        for(const u of lista.slice(desde,desde+tamPaginaUsuariosReparto)){
+            const tr=tbody.insertRow(),key=claveUsuarioReparto(u.codigo),st=estad.get(key);
+            tr.insertCell().textContent=u.codigo;tr.insertCell().textContent=u.descripcion;
+            mostrarOrigenUsuarioReparto(tr,st);
+            const agregar=document.createElement('button');agregar.type='button';agregar.className='btn btn-outline-danger btn-sm';agregar.textContent='Agregar';
+            agregar.addEventListener('click',()=>{
+                if(!repartoEditable()||usuariosElegidosReparto.has(key))return;
+                usuariosElegidosReparto.set(key,u);seleccionRepartoModificada=true;
+                const aviso=porId('avisoPopupUsuariosReparto');
+                aviso.hidden=!st?.alerta;
+                aviso.textContent=st?.alerta?'Atención: '+u.codigo+' originó '+st.porcentaje+'% de las diferencias. Puede quitarlo de la lista de participantes.':'';
+                renderizarUsuariosElegidos();renderizarBusquedaUsuarios();
+                porId('buscarUsuarioReparto').focus();
+            });
+            tr.insertCell().append(agregar);
+        }
+        if(!lista.length){
+            const td=tbody.insertRow().insertCell();td.colSpan=4;td.className='text-center text-muted py-3';td.textContent='No hay usuarios disponibles que coincidan.';
+        }
+        porId('resumenBusquedaUsuariosReparto').textContent=lista.length+' resultados · Página '+paginaUsuariosReparto+' de '+paginas+
+            ' · '+usuariosElegidosReparto.size+' agregados';
+        porId('btnPaginaAnteriorUsuarios').disabled=paginaUsuariosReparto<=1;
+        porId('btnPaginaSiguienteUsuarios').disabled=paginaUsuariosReparto>=paginas;
+    }
+    porId('btnAgregarUsuarioReparto').addEventListener('click',()=>{
+        if(!repartoEditable())return;
+        porId('buscarUsuarioReparto').value='';paginaUsuariosReparto=1;
+        porId('avisoPopupUsuariosReparto').hidden=true;
+        renderizarBusquedaUsuarios();porId('dialogUsuariosReparto').showModal();porId('buscarUsuarioReparto').focus();
+    });
+    for(const id of ['btnCerrarUsuariosReparto','btnTerminarUsuariosReparto'])
+        porId(id).addEventListener('click',()=>porId('dialogUsuariosReparto').close());
+    porId('buscarUsuarioReparto').addEventListener('input',()=>{paginaUsuariosReparto=1;renderizarBusquedaUsuarios();});
+    porId('buscarUsuarioReparto').addEventListener('keydown',e=>{if(e.key==='Enter')e.preventDefault();});
+    porId('btnPaginaAnteriorUsuarios').addEventListener('click',()=>{paginaUsuariosReparto--;renderizarBusquedaUsuarios();});
+    porId('btnPaginaSiguienteUsuarios').addEventListener('click',()=>{paginaUsuariosReparto++;renderizarBusquedaUsuarios();});
     async function cargarReparto() {
         if(!secuenciaConsulta||!ultimaToma)return;
         const secuencia=secuenciaConsulta, version=++versionReparto;
+        if(secuenciaElegidosReparto!==secuencia){
+            usuariosElegidosReparto.clear();seleccionRepartoModificada=false;secuenciaElegidosReparto=secuencia;
+        }
         repartoActual=null;secuenciaReparto=secuencia;cargandoReparto=true;
         estadoReparto();actualizarEstadoAplicacion();
         porId('usuariosReparto').replaceChildren();porId('tareasReparto').replaceChildren();porId('sinAsignarReparto').replaceChildren();
@@ -1000,22 +1133,14 @@
             if(version!==versionReparto||secuencia!==secuenciaConsulta)return;
             if(!r.ok||!data?.ok)throw new Error(errorServidor(data,'No se pudo consultar el reparto.'));
             repartoActual=data;
-            const estad=new Map((data.estadisticas||[]).map(x=>[String(x.usuario).trim().toUpperCase(),x]));
+            const borrador=new Set(usuariosElegidosReparto.keys());
+            usuariosElegidosReparto.clear();
             for(const u of data.usuarios||[]){
-                const tr=porId('usuariosReparto').insertRow();
-                const check=document.createElement('input');check.type='checkbox';check.className='form-check-input';
-                check.value=u.codigo;check.checked=!!u.seleccionado;check.setAttribute('aria-label','Asignar a '+u.codigo);
-                tr.insertCell().append(check);tr.insertCell().textContent=u.codigo;tr.insertCell().textContent=u.descripcion;
-                const st=estad.get(String(u.codigo).trim().toUpperCase()), td=tr.insertCell();
-                td.textContent=st?st.cantidad+' ('+st.porcentaje+'%)':'0';
-                if(st?.alerta)td.className='text-danger fw-bold';
-                check.addEventListener('change',()=>{
-                    if(check.checked&&st?.alerta)
-                        mostrarMensaje(porId('mensajeReparto'),'Atención: '+u.codigo+' originó '+st.porcentaje+'% de las diferencias (30% o más). Puede excluirlo desmarcando su casilla.','error');
-                    actualizarAlertasSeleccionadas();
-                });
-                tr.insertCell().textContent=u.asignadas;tr.insertCell().textContent=u.completas;
+                const key=claveUsuarioReparto(u.codigo);
+                if(seleccionRepartoModificada?borrador.has(key):u.seleccionado)
+                    usuariosElegidosReparto.set(key,u);
             }
+            renderizarUsuariosElegidos();
             for(const tarea of data.sinAsignar||[]){
                 const tr=porId('sinAsignarReparto').insertRow();
                 for(const v of [tarea.articulo,tarea.localiza,tarea.motivo])tr.insertCell().textContent=v;
@@ -1041,7 +1166,7 @@
     async function guardarReparto(generar){
         if(guardandoReparto||cargandoReparto||cargandoExcel||aplicando||eliminandoLinea||
             secuenciaReparto!==secuenciaConsulta||ultimaToma?.estado!=='L')return;
-        const usuarios=[...porId('usuariosReparto').querySelectorAll('input:checked')].map(x=>x.value);
+        const usuarios=[...usuariosElegidosReparto.values()].map(x=>x.codigo);
         if(generar&&!usuarios.length){mostrarMensaje(porId('mensajeReparto'),'Seleccione al menos un usuario.','error');return;}
         if(generar){
             const elegidos=new Set(usuarios.map(x=>String(x).trim().toUpperCase()));
@@ -1058,7 +1183,7 @@
             const r=await fetch(urlGuardarReparto,{method:'POST',body,headers:{Accept:'application/json'}});
             const data=await leerJson(r);
             if(!r.ok||!data?.ok)throw new Error(errorServidor(data,'No se guardó el reparto.'));
-            if(secuencia===secuenciaConsulta){await cargarReparto();mostrarMensaje(porId('mensajeReparto'),data.mensaje,'ok');}
+            if(secuencia===secuenciaConsulta){seleccionRepartoModificada=false;await cargarReparto();mostrarMensaje(porId('mensajeReparto'),data.mensaje,'ok');}
         }catch(e){if(secuencia===secuenciaConsulta)mostrarMensaje(porId('mensajeReparto'),e.message,'error');}
         finally{guardandoReparto=false;estadoReparto();actualizarEstadoAplicacion();actualizarBotonVerificacion();}
     }
