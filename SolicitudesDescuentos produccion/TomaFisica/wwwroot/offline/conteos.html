@@ -5,10 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#b8202b">
 <title>Toma Física · Handheld</title>
-<link rel="stylesheet" href="conteos.css?v=reconteo-enter-16">
+<link rel="stylesheet" href="conteos.css?v=reconteo-cajas-17">
 <style>
 /* Estilo mínimo de navegación incluido aquí para evitar botones nativos durante caché vieja. */
 [hidden] { display: none !important; }
+.reconteo-cantidades { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:8px 0; }
+.reconteo-cantidades input { width:100%; min-width:0; }
+.reconteo-cantidades label { display:block; }
   .apk-android .toma-ventanas, .apk-android #panelRespaldos,
   .reconteo-ciego #consultaEstado, .reconteo-ciego #btnDiferenciasLocal,
   .reconteo-ciego #panelRespaldos, .reconteo-ciego #panelCodigosPendientes,
@@ -263,9 +266,9 @@
   <button type="button" data-ir="consulta">Consulta</button>
   <button type="button" data-ir="sync">Enviar</button>
 </nav>
-<script src="../js/toma-offline-db.js?v=reconteo-enter-16" defer></script>
-<script src="../js/toma-offline-ui.js?v=reconteo-enter-16" defer></script>
-<script src="../js/toma-local-api.js?v=reconteo-enter-16" defer></script>
-<script src="../js/toma-local-pasos.js?v=reconteo-enter-16" defer></script>
+<script src="../js/toma-offline-db.js?v=reconteo-cajas-17" defer></script>
+<script src="../js/toma-offline-ui.js?v=reconteo-cajas-17" defer></script>
+<script src="../js/toma-local-api.js?v=reconteo-cajas-17" defer></script>
+<script src="../js/toma-local-pasos.js?v=reconteo-cajas-17" defer></script>
 </body>
 </html>

@@ -22,9 +22,9 @@ public partial class ConteoTomaFisicaController
         var modo=Normalizar(toma.TIPO) is "2" or "3"?"2":"1";
         var codigos=asignadas.Select(x=>Normalizar(x.COD_ARTICULO)).ToHashSet();
         var master=await _context.INV_ARTICULOs.AsNoTracking()
-            .Select(x=>new {x.COD_ARTICULO,x.DESCRIPCION,x.MEDIDA}).ToListAsync(ct);
+            .Select(x=>new {x.COD_ARTICULO,x.DESCRIPCION,x.MEDIDA,x.MULTIPLOCAJA}).ToListAsync(ct);
         var articulos=master.Where(x=>codigos.Contains(Normalizar(x.COD_ARTICULO)))
-            .Select(x=>new {codigo=Normalizar(x.COD_ARTICULO),descripcion=x.DESCRIPCION?.Trim()??"",medida=x.MEDIDA?.Trim()??""}).ToList();
+            .Select(x=>new {codigo=Normalizar(x.COD_ARTICULO),descripcion=x.DESCRIPCION?.Trim()??"",medida=x.MEDIDA?.Trim()??"",multiploCaja=x.MULTIPLOCAJA}).ToList();
         var cia=Normalizar(toma.COD_CIA);
         var barras=await _context.INV_ARTIC_CODBARs.AsNoTracking().Where(x=>x.COD_CIA.Trim()==cia)
             .Select(x=>new {x.COD_ARTICULO,x.COD_BARRAS}).ToListAsync(ct);

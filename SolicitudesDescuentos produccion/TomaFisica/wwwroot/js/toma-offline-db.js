@@ -143,7 +143,7 @@
         await done;
         return row;
     }
-    async function guardarReconteo(k,idAsignacion,cantidad) {
+    async function guardarReconteo(k,idAsignacion,cantidad,cajas='') {
         const db=await abrir(),tx=db.transaction(['preparaciones','conteos'],'readwrite'),done=terminado(tx);
         const store=tx.objectStore('conteos');
         try {
@@ -152,13 +152,15 @@
             if(!tarea||tarea.completa)throw new Error('La asignación no está pendiente.');
             if(!/^[0-9]{1,10}(?:\.[0-9]{1,4})?$/.test(String(cantidad))||Number(cantidad)>=10000000000)
                 throw new Error('Cantidad inválida.');
+            if(cajas!==''&&!/^[0-9]{1,10}(?:\.[0-9]{1,4})?$/.test(String(cajas)))
+                throw new Error('Cantidad de cajas inválida.');
             const key=k+'|RECONTEO|'+idAsignacion;
             const anterior=await request(store.index('por_fila').get(key));
             if(anterior&&!['pendiente','error'].includes(anterior.estado))
                 throw new Error('La asignación ya fue enviada o requiere revisión.');
             const row={clave:k,claveFila:key,idOperacion:anterior?.idOperacion||nuevoId(),idAsignacion,
                 tipoOperacion:'RECONTEO',secuencia:prep.secuencia,modo:String(prep.modo),
-                localiza:tarea.localiza,codigoArticulo:tarea.articulo,cantidad:String(cantidad),origen:'',batch:'',
+                localiza:tarea.localiza,codigoArticulo:tarea.articulo,cantidad:String(cantidad),cajas:String(cajas),origen:'',batch:'',
                 estado:'pendiente',guardadoEn:new Date().toISOString(),ultimoError:''};
             store.put(row);await done;return row;
         }catch(e){try{tx.abort()}catch{}await done.catch(()=>{});throw e;}
