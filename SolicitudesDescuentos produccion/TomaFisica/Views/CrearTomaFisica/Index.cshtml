@@ -501,7 +501,7 @@
 
                 <details id="panelVerificacionExcel" class="panel-plegable-toma border rounded p-3 mt-3 d-none-forzada">
                     <summary>Verificación por Excel (Conteo 3)</summary>
-                    <p class="small text-muted mb-2">Cargue el inventario de la bodega: CODIGO y EXISTENCIA o CANTIDAD. Se busca por código de artículo o código de barras, primero conservando los ceros iniciales y luego quitándolos si no hay coincidencia. La cantidad se redondea a un decimal. Se conserva la localización existente del artículo; si no tiene ningún registro en la toma, se crea en 999. No se modifica Conteo 1 ni Conteo 2. Puede cargar la verificación aunque existan conteos pendientes; para aplicar deberá completar las etapas requeridas.</p>
+                    <p class="small text-muted mb-2">Cargue el inventario de la bodega: CODIGO y EXISTENCIA o CANTIDAD. Se busca por código de artículo o código de barras, primero conservando los ceros iniciales y luego quitándolos si no hay coincidencia. La cantidad se redondea a un decimal. Se conserva la localización existente del artículo; si no tiene ningún registro en la toma, se crea en 999. No se modifica Conteo 1 ni Conteo 2. Puede cargar la verificación aunque existan conteos pendientes; antes de aplicar seleccione la cantidad disponible de cada artículo con diferencias.</p>
                     <label for="archivoVerificacion" class="dato-auto-label">Archivo(s) .xlsx de esta toma</label>
                     <input id="archivoVerificacion" class="form-control" type="file" accept=".xlsx" multiple />
                     <div class="form-check mt-2">
@@ -573,6 +573,7 @@
                     <div class="d-flex flex-wrap gap-2">
                         <button id="btnGuardarUsuariosToma" type="button" class="btn btn-outline-danger btn-sm">Guardar usuarios</button>
                         <button id="btnGenerarReparto" type="button" class="btn btn-danger btn-sm">Generar reparto</button>
+                        <button id="btnDeshacerReparto" type="button" class="btn btn-outline-danger btn-sm" disabled>Deshacer reparto</button>
                     </div>
                     <div id="mensajeReparto" class="mensaje" role="status"></div>
                     <details class="mt-2"><summary>Ver líneas sin asignar</summary>
@@ -597,11 +598,12 @@
                             </select>
                             <div id="resumenFiltroUsuarioDiferencias" class="small text-muted mt-1" role="status"></div>
                         </div>
+                        <button id="btnDeshacerRepartoDiferencias" type="button" class="btn btn-outline-danger btn-sm" disabled>Deshacer reparto</button>
                         <button id="btnDiferencias" type="button" class="btn btn-outline-danger btn-sm">Actualizar diferencias</button>
                     </div>
                     <div class="small text-muted mt-1">Totales por artículo de todas las localizaciones. Solo se muestran diferencias y cantidades pendientes; un cero real no equivale a pendiente.</div>
                     <div id="instruccionesSeleccion" class="alert alert-info py-2 mt-2 mb-2 d-none-forzada">
-                        Elija la cantidad correcta de cada artículo. Se guardará definitivamente en CAN_EXISTE al aplicar la toma, sin modificar los conteos originales. Las selecciones no se guardan si abandona la pantalla antes de aplicar.
+                        Elija una cantidad disponible de cada artículo, aunque otra etapa esté pendiente. Para aplicar, no debe quedar ninguna diferencia sin selección ni reconteos asignados pendientes. Se guardará en CAN_EXISTE sin modificar los conteos originales. Las selecciones no se guardan si abandona la pantalla antes de aplicar.
                         <div id="avanceSeleccion" class="fw-bold mt-1" aria-live="polite"></div>
                     </div>
                     <div id="mensajeDiferencias" class="mensaje" role="status"></div>
@@ -641,6 +643,7 @@
     const urlVerificacion = '@Url.Action("CargarVerificacionExcel", "CrearTomaFisica")';
     const urlDiferencias = '@Url.Action("DiferenciasExcel", "CrearTomaFisica")';
     const urlConsultarReparto = '@Url.Action("ConsultarReparto", "CrearTomaFisica")';
+    const urlDeshacerReparto = '@Url.Action("DeshacerReparto", "CrearTomaFisica")';
     const urlGuardarReparto = '@Url.Action("GuardarReparto", "CrearTomaFisica")';
     const urlEliminarLinea = '@Url.Action("EliminarLineaDiferencia", "CrearTomaFisica")';
     const urlExportar = '@Url.Action("DescargarConteoExcel", "CrearTomaFisica")';
@@ -812,26 +815,41 @@
         aplicarFiltroUsuarioDif();
     });
     function puedeSeleccionar() {
-        return ultimaToma?.estado === 'L' &&
-            (ultimaToma?.requiereVerificacion ? ultimaToma.verificacionCargada === true : ultimaToma?.requiereConteo2 === true);
+        return ultimaToma?.estado === 'L';
     }
     function firmaFila(fila) {
         return JSON.stringify([fila.conteo1 ?? null,fila.conteo2 ?? null,fila.verificacion ?? null]);
     }
+    function opcionesCantidadDisponibles(fila, toma) {
+        const opciones=[['1','Conteo 1',fila.conteo1],['2','Conteo 2',fila.conteo2],
+            ['3','Verificación',fila.verificacion]];
+        return opciones.filter(([fuente,,cantidad])=>
+            (fuente==='1'||(fuente==='2'&&toma.requiereConteo2)||(fuente==='3'&&toma.requiereVerificacion))&&
+            cantidad!=null&&Number.isFinite(Number(cantidad))&&Number(cantidad)>=0&&Number(cantidad)<10000000000);
+    }
     function actualizarEstadoAplicacion() {
         const toma=ultimaToma, seleccionar=puedeSeleccionar(), total=filasActuales.length;
-        const elegidos=filasActuales.filter(f=>selecciones.get(f.codigo)?.firma===firmaFila(f)).length;
-        const fisicosListos=!!toma?.conteo1Completo && (!toma?.requiereConteo2 || !!toma?.conteo2Completo);
+        const elegidos=seleccionar?filasActuales.filter(f=>{
+            const decision=selecciones.get(f.codigo);
+            return decision?.firma===firmaFila(f)&&opcionesCantidadDisponibles(f,toma).some(o=>o[0]===decision.fuente);
+        }).length:0;
+        const sinCantidad=seleccionar?filasActuales.filter(f=>!opcionesCantidadDisponibles(f,toma).length).length:0;
+        const repartoListo=!!repartoActual&&secuenciaReparto===secuenciaConsulta&&repartoActual.pendientes===0;
         porId('instruccionesSeleccion').classList.toggle('d-none-forzada',!seleccionar);
         porId('avanceSeleccion').textContent=diferenciasListas?elegidos+' / '+total+' diferencias seleccionadas':'Consultando diferencias…';
         btnAplicarToma.disabled=!secuenciaConsulta || cargandoExcel || aplicando || eliminandoLinea ||
-            guardandoReparto || cargandoReparto || !repartoActual || secuenciaReparto!==secuenciaConsulta || repartoActual.pendientes>0 ||
-            ((toma?.requiereVerificacion || toma?.requiereConteo2) ?
-                !(seleccionar && diferenciasListas && fisicosListos && elegidos===total) : toma?.puedeAplicar!==true);
-        if(seleccionar && diferenciasListas && fisicosListos)
-            resumenAplicacion.textContent=elegidos===total?'Cantidades revisadas. Al aplicar se guardará la cantidad final en CAN_EXISTE.':
-                'Seleccione la cantidad correcta de los '+(total-elegidos)+' artículos pendientes de revisión.';
-        else if(toma) resumenAplicacion.textContent=toma.motivoAplicacion??'';
+            guardandoReparto || cargandoReparto || !repartoListo || !seleccionar || !diferenciasListas ||
+            toma?.puedeAplicar!==true || elegidos!==total || sinCantidad>0;
+        if(seleccionar && diferenciasListas && toma?.puedeAplicar===true){
+            if(sinCantidad>0)
+                resumenAplicacion.textContent=sinCantidad+' artículo(s) sin ninguna cantidad disponible. Registre un conteo o verificación.';
+            else if(elegidos!==total)
+                resumenAplicacion.textContent='Seleccione la cantidad correcta de los '+(total-elegidos)+' artículos pendientes de revisión.';
+            else if(repartoActual?.pendientes>0)
+                resumenAplicacion.textContent='Cantidades revisadas. Sincronice los reconteos pendientes o deshaga el reparto para aplicar.';
+            else
+                resumenAplicacion.textContent='Cantidades revisadas. Al aplicar se guardará la cantidad final en CAN_EXISTE, aunque falten conteos.';
+        } else if(toma) resumenAplicacion.textContent=toma.motivoAplicacion??'';
         estadoReparto();
         for(const control of porId('filasDiferencias').querySelectorAll('select, button[data-eliminar-linea]'))
             control.disabled=cargandoExcel||aplicando||eliminandoLinea||guardandoReparto||!diferenciasListas||
@@ -1221,6 +1239,9 @@
         porId('btnAgregarUsuarioReparto').disabled=!editable;
         porId('btnGuardarUsuariosToma').disabled=!editable;
         porId('btnGenerarReparto').disabled=!editable||!repartoActual?.listo||!usuariosElegidosReparto.size;
+        for(const id of ['btnDeshacerReparto','btnDeshacerRepartoDiferencias'])
+            porId(id).disabled=!editable||!(repartoActual?.pendientes>0);
+        porId('btnActualizarReparto').disabled=guardandoReparto||cargandoReparto||aplicando||eliminandoLinea||cargandoExcel;
         for(const b of porId('usuariosReparto').querySelectorAll('button'))b.disabled=!editable;
         if(!editable&&porId('dialogUsuariosReparto').open)porId('dialogUsuariosReparto').close();
     }
@@ -1383,6 +1404,31 @@
         }catch(e){if(secuencia===secuenciaConsulta)mostrarMensaje(porId('mensajeReparto'),e.message,'error');}
         finally{guardandoReparto=false;estadoReparto();actualizarEstadoAplicacion();actualizarBotonVerificacion();}
     }
+    async function deshacerReparto(){
+        if(!repartoEditable()||!(repartoActual?.pendientes>0))return;
+        if(!window.confirm('¿Deshacer las asignaciones pendientes de esta toma? Los reconteos ya sincronizados se conservan. Los pendientes descargados en Windows/Android ya no se podrán sincronizar; revise con los usuarios antes de continuar.'))return;
+        const secuencia=secuenciaConsulta, body=new FormData();
+        body.append('__RequestVerificationToken',token);
+        body.append('secuencia',String(secuencia));
+        guardandoReparto=true;estadoReparto();actualizarEstadoAplicacion();actualizarBotonVerificacion();
+        try{
+            const r=await fetch(urlDeshacerReparto,{method:'POST',body,headers:{Accept:'application/json'}});
+            const data=await leerJson(r);
+            if(!r.ok||!data?.ok)throw new Error(errorServidor(data,'No se pudo deshacer el reparto.'));
+            if(secuencia===secuenciaConsulta){
+                // Actualizar ambos conjuntos: un reconteo pudo sincronizarse
+                // justo antes del bloqueo. Solo se conservan decisiones vigentes.
+                await Promise.all([cargarReparto(),cargarDiferencias()]);
+                mostrarMensaje(porId('mensajeReparto'),data.mensaje,'ok');
+            }
+        }catch(e){
+            if(secuencia===secuenciaConsulta)mostrarMensaje(porId('mensajeReparto'),e.message,'error');
+        }finally{
+            guardandoReparto=false;estadoReparto();actualizarEstadoAplicacion();actualizarBotonVerificacion();
+        }
+    }
+    for(const id of ['btnDeshacerReparto','btnDeshacerRepartoDiferencias'])
+        porId(id).addEventListener('click',()=>void deshacerReparto());
     porId('btnActualizarReparto').addEventListener('click',()=>void cargarReparto());
     porId('btnGuardarUsuariosToma').addEventListener('click',()=>void guardarReparto(false));
     porId('btnGenerarReparto').addEventListener('click',()=>void guardarReparto(true));
@@ -1493,7 +1539,7 @@
                     const td=document.createElement('td');td.className='text-end';
                     td.hidden=!visibles[i];
                     td.textContent=valor==null?(i===2&&!data.verificacionCargada?'Sin cargar':'Pendiente'):String(valor);
-                    if(valor==null||cantidades.some((q,j)=>j!==i&&visibles[j]&&(j!==2||data.verificacionCargada)&&q!==valor))
+                    if(valor==null||cantidades.some((q,j)=>j!==i&&visibles[j]&&q!==valor))
                         td.classList.add('text-danger','fw-bold');
                     tr.append(td);
                 });
@@ -1501,12 +1547,9 @@
                     const td=document.createElement('td'), select=document.createElement('select');
                     select.className='form-select form-select-sm';select.style.minWidth='160px';
                     select.setAttribute('aria-label','Cantidad correcta de '+fila.codigo);
-                    const opciones=[['','Seleccione…',null],['1','Conteo 1',fila.conteo1],
-                        ['2','Conteo 2',fila.conteo2],['3','Verificación',fila.verificacion]];
+                    const disponibles=opcionesCantidadDisponibles(fila,data);
+                    const opciones=[['',disponibles.length?'Seleccione…':'Sin cantidad disponible',null],...disponibles];
                     for(const [valor,label,cantidad] of opciones) {
-                        if(valor==='2'&&!data.requiereConteo2) continue;
-                        if(valor==='3'&&!data.requiereVerificacion) continue;
-                        if(valor&&cantidad==null) continue;
                         const op=document.createElement('option');op.value=valor;op.textContent=valor?label+' — '+cantidad:label;
                         select.append(op);
                     }
@@ -1615,10 +1658,12 @@
     async function aplicarToma() {
         if (!secuenciaConsulta || btnAplicarToma.disabled || cargandoExcel || aplicando || eliminandoLinea) return;
 
-        const requiereRevision=ultimaToma?.requiereVerificacion===true || ultimaToma?.requiereConteo2===true;
-        const decisiones=requiereRevision?Array.from(selecciones.values()).map(({firma,...x})=>x):[];
+        const decisiones=Array.from(selecciones.values()).map(({firma,...x})=>x);
+        const faltanEtapas=Number(ultimaToma?.pendientesRequeridos)>0;
+        const faltaExcel=ultimaToma?.requiereVerificacion===true&&!ultimaToma.verificacionCargada;
         if (!window.confirm(
-            `¿Aplicar la toma física ${secuenciaConsulta}? Se guardarán las cantidades definitivas en CAN_EXISTE (incluidas las de los artículos sin diferencias). Después quedará en estado A - Aplicada.`)) {
+            `¿Aplicar la toma física ${secuenciaConsulta}? Se guardarán las cantidades definitivas en CAN_EXISTE (incluidas las de los artículos sin diferencias). Después quedará en estado A - Aplicada.` + (faltanEtapas ? ' Hay etapas pendientes: se aplicarán las cantidades seleccionadas sin completar ni inventar conteos faltantes.' : '') +
+            (faltaExcel ? ' No se ha cargado el Excel: solo se aplicarán artículos que ya tengan un detalle en la toma.' : ''))) {
             return;
         }
 
@@ -1658,7 +1703,8 @@
         }
         catch (error) {
             mostrarMensaje(mensajeAplicar, error?.message ?? 'No fue posible aplicar la toma.', 'error');
-            if(requiereRevision) void cargarDiferencias();
+            void cargarDiferencias();
+            void cargarReparto();
         }
         finally {
             aplicando=false;
@@ -1696,3 +1742,4 @@
 })();
 </script>
 }
+

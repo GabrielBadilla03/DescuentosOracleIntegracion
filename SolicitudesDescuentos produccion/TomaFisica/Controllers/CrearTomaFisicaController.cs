@@ -548,7 +548,7 @@ public partial class CrearTomaFisicaController : Controller
                 });
             }
 
-            if (resumen.TotalDetalles == 0)
+            if (resumen.TotalArticulos == 0)
             {
                 await transaction.RollbackAsync(cancellationToken);
 
@@ -560,18 +560,12 @@ public partial class CrearTomaFisicaController : Controller
                 });
             }
 
-            var tipo = Normalizar(toma.TIPO);
-            if (!resumen.Conteo1Completo ||
-                ((tipo is "2" or "3") && !resumen.Conteo2Completo) ||
-                (RequiereVerificacionExcel(tipo) && !resumen.VerificacionCargada))
-            {
-                await transaction.RollbackAsync(cancellationToken);
-                return BadRequest(new { ok = false, mensaje = "Complete los conteos físicos requeridos y, cuando corresponda, cargue el Excel antes de aplicar." });
-            }
-
+            // Los conteos faltantes se resuelven por artículo mediante una
+            // selección explícita. No se exige completar todas las etapas
+            // globalmente ni se convierte una cantidad pendiente en cero.
             if (await _context.Set<INV_TOMA_DIF_ASIG>().AnyAsync(x =>
                 x.SECUENCIA == secuencia && x.FECHA_CONTEO == null, cancellationToken))
-                return Conflict(new { ok = false, mensaje = "Todavía hay reconteos asignados pendientes de sincronizar." });
+                return Conflict(new { ok = false, mensaje = "Todavía hay reconteos asignados pendientes. Sincronícelos o deshaga el reparto antes de aplicar." });
 
             var errorSeleccion = await ConfirmarSeleccionesExcelAsync(toma, seleccionesExcel, cancellationToken);
             if (errorSeleccion != null)
@@ -594,7 +588,7 @@ public partial class CrearTomaFisicaController : Controller
                 ok = true,
                 mensaje =
                     $"Toma física {secuencia} aplicada correctamente. " +
-                    $"{resumen.PasosCompletados}/{resumen.PasosRequeridos} conteos requeridos completados.",
+                    "Cantidades definitivas guardadas en CAN_EXISTE; los conteos originales se conservaron.",
                 toma = CrearRespuestaConsulta(toma, bodega, resumen)
             });
         }
@@ -738,7 +732,8 @@ public partial class CrearTomaFisicaController : Controller
         return new ResumenConteos
         {
             TotalDetalles = total,
-            TotalArticulos = articulos.Count,
+            TotalArticulos = todos.Where(x => EsFilaFisica(x.LOCALIZA, x.CONTEO1, x.CONTEO2) ||
+                (usaExcel && x.CONTEO3.HasValue)).Select(x => Normalizar(x.COD_ARTICULO)).Distinct().Count(),
             VerificacionCargada = usaExcel && verificados.Count > 0,
             Conteo1Completos = completos1,
             Conteo2Completos = completos2,
@@ -765,8 +760,7 @@ public partial class CrearTomaFisicaController : Controller
         var puedeAplicar =
             estado == "L" &&
             resumen.TipoSoportado &&
-            resumen.TotalDetalles > 0 &&
-            resumen.PendientesRequeridos == 0;
+            resumen.TotalArticulos > 0; // Sujeto a las selecciones y al reparto pendientes.
 
         string motivoAplicacion;
 
@@ -778,12 +772,12 @@ public partial class CrearTomaFisicaController : Controller
             motivoAplicacion = $"El estado {estado} no permite aplicar la toma.";
         else if (!resumen.TipoSoportado)
             motivoAplicacion = $"El tipo {Normalizar(toma.TIPO)} no se puede aplicar desde esta pantalla.";
-        else if (resumen.TotalDetalles == 0)
+        else if (resumen.TotalArticulos == 0)
             motivoAplicacion = "La toma todavía no tiene detalles de conteo.";
         else if (resumen.PendientesRequeridos > 0)
             motivoAplicacion =
                 $"Avance requerido: {resumen.PasosCompletados}/{resumen.PasosRequeridos} conteos completos. " +
-                $"Faltan {resumen.PendientesRequeridos} etapa(s) antes de aplicar.";
+                "Puede aplicar si revisa cada diferencia y selecciona una cantidad disponible, aunque falten etapas.";
         else
             motivoAplicacion =
                 $"Requerido: {resumen.PasosCompletados}/{resumen.PasosRequeridos} completados. " +
@@ -951,3 +945,4 @@ public partial class CrearTomaFisicaController : Controller
         }
     }
 }
+

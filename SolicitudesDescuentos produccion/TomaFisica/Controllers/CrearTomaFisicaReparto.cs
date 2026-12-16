@@ -209,6 +209,43 @@ public partial class CrearTomaFisicaController
             return StatusCode(500,new {ok=false,mensaje="No se guardó el reparto. Revise la instalación de las tablas de reconteo."});
         }
     }
+    // Cancelar solamente el trabajo que aún no se sincronizó. Se conservan
+    // las cantidades y la auditoría de las asignaciones ya completadas.
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> DeshacerReparto(int secuencia,
+        [FromServices] ILogger<CrearTomaFisicaController> logger, CancellationToken ct)
+    {
+        await using var tx = await _context.Database.BeginTransactionAsync(ct);
+        try
+        {
+            // El mismo bloqueo usado al generar, sincronizar y aplicar la toma.
+            if (!await BloquearEncabezadoExcelAsync(secuencia, ct))
+                return NotFound(new { ok = false, mensaje = "La toma no existe." });
+            var acceso = await ObtenerTomaAccesibleAsync(secuencia, false, ct);
+            if (!acceso.Ok)
+                return BadRequest(new { ok = false, mensaje = acceso.Mensaje });
+            if (Normalizar(acceso.Toma!.ESTADO) != "L")
+                return Conflict(new { ok = false, mensaje = "Solo se puede deshacer el reparto de una toma en estado L." });
+
+            var pendientes = await _context.Set<INV_TOMA_DIF_ASIG>()
+                .Where(x => x.SECUENCIA == secuencia && !x.FECHA_CONTEO.HasValue).ToListAsync(ct);
+            _context.Set<INV_TOMA_DIF_ASIG>().RemoveRange(pendientes);
+            await _context.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return Json(new { ok = true, canceladas = pendientes.Count,
+                mensaje = $"Reparto pendiente deshecho: {pendientes.Count} asignaciones canceladas. Se conservaron los reconteos completados. Revise las diferencias antes de aplicar." });
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            await tx.RollbackAsync(CancellationToken.None);
+            _context.ChangeTracker.Clear();
+            logger.LogError(ex, "Error deshaciendo reparto de toma {Secuencia}", secuencia);
+            return StatusCode(500, new { ok = false, mensaje = "No se pudo deshacer el reparto. Actualice la consulta y vuelva a intentar." });
+        }
+    }
+
     // Asignación inicial de menor carga. Luego buscar caminos de reasignación
     // para reducir desequilibrios sin violar ninguna restricción de autor.
     // Cada camino reduce estrictamente la suma de cuadrados de cargas.
@@ -265,3 +302,4 @@ public partial class CrearTomaFisicaController
     }
 
 }
+

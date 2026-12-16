@@ -350,7 +350,6 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
             .ToDictionary(g => g.Key, g => g.Sum(x => x.CAN_EXISTE));
         var activos = detalles.Where(x => EsFilaFisica(x.LOCALIZA, x.CONTEO1, x.CONTEO2) ||
             (usa3 && x.CONTEO3.HasValue)).ToList();
-        var cargada = usa3 && activos.Any(x => x.CONTEO3 >= 0);
         var catalogo = (await CatalogoExcelAsync(ct)).GroupBy(x => x.Codigo).ToDictionary(g => g.Key,g => g.First());
         return activos.GroupBy(x => Normalizar(x.COD_ARTICULO)).OrderBy(g => g.Key).Select(g =>
         {
@@ -360,7 +359,7 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
             var c2 = usa2 ? TotalCompleto(fisicos.Select(x => x.CONTEO2)) : null;
             var c3 = usa3 ? TotalCompleto(verificacion.Select(x => x.CONTEO3)) : null;
             var diferencia = (!c1.HasValue) || (usa2 && (!c2.HasValue || c1 != c2))
-                || (cargada && (!c1.HasValue || !c3.HasValue || c1 != c3 ||
+                || (usa3 && (!c1.HasValue || !c3.HasValue || c1 != c3 ||
                     (usa2 && (!c2.HasValue || c2 != c3))));
             catalogo.TryGetValue(g.Key,out var articulo);
             return new ComparacionExcel(g.Key,articulo?.Descripcion ?? "",articulo?.Medida ?? "",
@@ -434,7 +433,7 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
                 return $"La cantidad elegida de {fila.Codigo} está pendiente o supera el rango permitido.";
             definitivos.Add(fila.Codigo, cantidad.Value);
         }
-        if (definitivos.Count == 0) return null;
+        if (definitivos.Count == 0) return "La toma no tiene artículos con cantidades para aplicar.";
         var detalles = await _context.INV_DETTOMAFIs
             .Where(x => x.SECUENCIA == toma.SECUENCIA && x.COD_LOTE == LotePredeterminado)
             .ToListAsync(ct);
@@ -525,3 +524,4 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
             nombre + ".xlsx");
     }
 }
+
