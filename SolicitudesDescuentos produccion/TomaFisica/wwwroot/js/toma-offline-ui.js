@@ -17,17 +17,28 @@
     const urlSync = new URL('ConteoTomaFisica/OfflineSincronizar', base);
     const upper = x => String(x ?? '').trim().toUpperCase();
     const cantidadValida = x => /^[0-9]{1,10}(?:[.,][0-9]{1,4})?$/.test(String(x??'').trim());
-    // Producto decimal exacto; Oracle permite hasta cuatro decimales.
-    function multiplicarCajas(cajas,multiplo) {
+    // Producto y suma exactos; redondear una sola vez a cuatro decimales.
+    function calcularCantidadTotal(cajas,sueltas,multiplo) {
+        cajas=String(cajas??'').trim().replace(',','.');
+        sueltas=String(sueltas??'').trim().replace(',','.');
+        if(!cajas&&!sueltas)throw new Error('Digite cajas o unidades sueltas. Para un conteo cero, indique 0.');
+        if(cajas&&!cantidadValida(cajas))throw new Error('Cantidad de cajas inválida (máximo 4 decimales).');
+        if(sueltas&&!cantidadValida(sueltas))throw new Error('Unidades sueltas inválidas (máximo 4 decimales).');
         function partes(v) {
             const s=String(v??'').trim().replace(',','.');
             if(!/^[0-9]{1,10}(?:\.[0-9]{1,12})?$/.test(s)) throw new Error('Cantidad o múltiplo de caja inválido.');
             const [e,d='']=s.split('.');
             return [BigInt(e+d),d.length];
         }
-        const [a,da]=partes(cajas),[b,db]=partes(multiplo);
-        if(b<=0n) throw new Error('El artículo no tiene un múltiplo de caja válido. Revise el catálogo.');
-        let n=a*b, dec=da+db;
+        const [a,da]=partes(cajas||'0'),[u,du]=partes(sueltas||'0');
+        let b=0n,db=0;
+        if(a>0n){
+            if(multiplo==null)throw new Error('No se descargó el múltiplo de caja. Actualice la toma o registre solo unidades sueltas.');
+            [b,db]=partes(multiplo);
+            if(b<=0n)throw new Error('El artículo no tiene un múltiplo de caja válido. Revise el catálogo.');
+        }
+        let dec=Math.max(da+db,du);
+        let n=a*b*10n**BigInt(dec-da-db)+u*10n**BigInt(dec-du);
         if(dec>4) {
             const divisor=10n**BigInt(dec-4);
             n=(n+divisor/2n)/divisor;dec=4;
@@ -36,6 +47,40 @@
         if(n>=10000000000n*unidades) throw new Error('La cantidad final supera el máximo permitido.');
         const fraccion=dec?String(n%unidades).padStart(dec,'0').replace(/0+$/,''):'';
         return String(n/unidades)+(fraccion?'.'+fraccion:'');
+    }
+    // Las operaciones antiguas guardaban un total editable. No deducir cajas
+    // ni volver a multiplicar ese importe; mostrarlo como unidades sueltas.
+    function cantidadesGuardadas(op,multiplo){
+        if(!op)return {cajas:'',sueltas:'',total:''};
+        const total=String(op.cantidad??'');
+        if(op.unidadesSueltas!=null){
+            const cajas=String(op.cajas??''),sueltas=String(op.unidadesSueltas);
+            try{if(Number(calcularCantidadTotal(cajas,sueltas,multiplo))===Number(total))
+                return {cajas,sueltas,total};}catch{}
+        }
+        return {cajas:'',sueltas:total,total};
+    }
+    function crearCamposCantidades(multiplo,op){
+        const datos=cantidadesGuardadas(op,multiplo);
+        const grupo=document.createElement('div');grupo.className='reconteo-cantidades';
+        function campo(labelText,valor,lectura=false){
+            const wrapper=document.createElement('div'),label=document.createElement('label'),input=document.createElement('input');
+            label.textContent=labelText;input.setAttribute('aria-label',labelText);
+            input.className='form-control';input.inputMode=lectura?'none':'decimal';input.value=valor;
+            input.readOnly=lectura;input.enterKeyHint=lectura?'done':'next';
+            wrapper.append(label,input);grupo.append(wrapper);return input;
+        }
+        const cajas=campo('Cajas',datos.cajas),sueltas=campo('Unidades sueltas',datos.sueltas),
+            total=campo('Cantidad final (unidades)',datos.total,true);
+        sueltas.enterKeyHint='done';
+        const calcular=()=>{
+            total.value='';
+            const resultado=calcularCantidadTotal(cajas.value,sueltas.value,multiplo);
+            total.value=resultado;return resultado;
+        };
+        const actualizar=()=>{try{calcular();}catch{}};
+        for(const input of [cajas,sueltas])input.addEventListener('input',actualizar);
+        return {grupo,cajas,sueltas,total,calcular};
     }
     const filaKey = (l,a) => upper(l) + '|' + upper(a);
     let snapshot = null, preparando = false, sincronizando = false, filas = [];
@@ -203,7 +248,7 @@
             $('datosToma').textContent = 'Usuario: '+snapshot.usuario+
                 ' · '+snapshot.articulos.length+' artículos · '+
                 snapshot.localizaciones.length+' localizaciones';
-            $('instruccionCapturaLocal').textContent = 'Localización → artículo → cajas → cantidad final → batch.';
+            $('instruccionCapturaLocal').textContent = 'Localización → artículo → cajas → unidades sueltas → batch.';
             $('guardar').disabled = !!snapshot.reconteoCiego;
             $('formCaptura').hidden = !!snapshot.reconteoCiego;
             $('avisoReconteoCaptura').hidden = !snapshot.reconteoCiego;
@@ -296,15 +341,14 @@
             wrapper.append(label,control);
             return wrapper;
         }
-        const cantidad = document.createElement('input');
-        cantidad.className = 'form-control';
-        cantidad.inputMode = 'decimal';
-        cantidad.value = String(fila.cantidad ?? '');
+        const cantidades=crearCamposCantidades(articulos.get(upper(fila.codigoArticulo))?.multiploCaja,fila);
+        const cantidad=cantidades.total;
         const batch = document.createElement('input');
         batch.className = 'form-control text-uppercase';
         batch.maxLength = 30;
         batch.value = fila.batch || '';
-        grid.append(campo('Cantidad final',cantidad), campo('Batch',batch));
+        grid.append(campo('Batch',batch));
+        editor.append(titulo,cantidades.grupo);
         const acciones = document.createElement('div');
         acciones.className = 'consulta-editor-acciones';
         const guardar = document.createElement('button');
@@ -318,14 +362,16 @@
         respuesta.className = 'mensaje';
         respuesta.setAttribute('role','status');
         acciones.append(guardar,cancelar);
-        editor.append(titulo,grid,acciones,respuesta);
+        editor.append(grid,acciones,respuesta);
         contenedor.append(editor);
         botonEditar.disabled = true;
         cancelar.addEventListener('click',()=>{editor.remove();botonEditar.disabled=false;});
         guardar.addEventListener('click',async()=>{
             guardar.disabled = true;
             try {
-                const editado = validarEdicionLocal(fila,cantidad.value,'18',batch.value);
+                const editado = validarEdicionLocal(fila,cantidades.calcular(),'18',batch.value);
+                editado.cajas=cantidades.cajas.value.trim().replace(',','.');
+                editado.unidadesSueltas=cantidades.sueltas.value.trim().replace(',','.');
                 await DB.guardarConteo(snapshot.clave,editado);
                 await refrescarFilas();
                 mensaje('mensajeConsultaLocal','Línea actualizada localmente. Todavía no se ha enviado a Oracle.','ok');
@@ -335,7 +381,10 @@
                 guardar.disabled = false;
             }
         });
-        cantidad.focus();
+        cantidades.cajas.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();cantidades.sueltas.focus();}});
+        cantidades.sueltas.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();batch.focus();}});
+        batch.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();if(!guardar.disabled)guardar.click();}});
+        cantidades.cajas.focus();
     }
     function crearTarjetaConsulta(fila) {
         const item = document.createElement('div');
@@ -452,16 +501,18 @@
                 const label=document.createElement('label'); label.textContent='Localización '+r.localiza+' · C'+modo+': '+(r[campo]??'Sin conteo físico');
                 linea.append(label);
                 if(r[campo]!=null){
-                    const entrada=document.createElement('input');entrada.inputMode='decimal';entrada.value=String(op&&op.estado!=='sincronizado'?op.cantidad:r[campo]);
+                    const cantidades=crearCamposCantidades(articulos.get(g.codigo)?.multiploCaja,
+                        op&&op.estado!=='sincronizado'?op:{cantidad:r[campo]});
+                    const entrada=cantidades.total;
                     const guardar=document.createElement('button');guardar.type='button';guardar.className='boton principal pequeno';guardar.textContent='Guardar corrección';
                     const nota=document.createElement('small');nota.textContent=op&&op.estado!=='sincronizado'?op.estado+' · '+(op.ultimoError||'pendiente de enviar'):'';
                     const bloqueado=!!op&&['incierto','conflicto'].includes(op.estado);
-                    entrada.disabled=bloqueado;guardar.disabled=bloqueado;
+                    entrada.disabled=bloqueado;cantidades.cajas.disabled=bloqueado;cantidades.sueltas.disabled=bloqueado;guardar.disabled=bloqueado;
                     entrada.enterKeyHint='done';
                     const guardarCantidad=async()=>{
                         if(bloquearCambioToma()||guardandoLocal||bloqueado)return;
-                        const cantidad=entrada.value.trim().replace(',','.');
-                        if(!cantidadValida(cantidad)||Number(cantidad)>=10000000000){nota.textContent='Cantidad inválida.';return;}
+                        let cantidad;
+                        try{cantidad=cantidades.calcular();}catch(e){nota.textContent=e.message;return;}
                         if(Number(cantidad)===Number(r[campo])){
                             nota.textContent=op&&['pendiente','error'].includes(op.estado)?
                                 'La cantidad es igual a la original. Descarte la corrección pendiente desde Enviar.':'La cantidad no cambió.';
@@ -469,7 +520,8 @@
                         }
                         guardar.disabled=true;guardandoLocal=true;
                         try{
-                            await DB.guardarCorreccion(snapshot.clave,{modo,localiza:r.localiza,codigoArticulo:g.codigo,cantidad});
+                            await DB.guardarCorreccion(snapshot.clave,{modo,localiza:r.localiza,codigoArticulo:g.codigo,cantidad,
+                                cajas:cantidades.cajas.value.trim().replace(',','.'),unidadesSueltas:cantidades.sueltas.value.trim().replace(',','.')});
                             await refrescarFilas();
                         }catch(e){nota.textContent=e.message;}
                         finally{guardandoLocal=false;guardar.disabled=bloqueado;}
@@ -478,7 +530,9 @@
                     entrada.addEventListener('keydown',e=>{
                         if(e.key==='Enter'||e.code==='NumpadEnter'||e.keyCode===13){e.preventDefault();if(!e.repeat&&!e.isComposing)void guardarCantidad();}
                     });
-                    linea.append(entrada,guardar,nota);
+                    cantidades.cajas.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();cantidades.sueltas.focus();}});
+                    cantidades.sueltas.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();if(!e.repeat&&!e.isComposing)void guardarCantidad();}});
+                    linea.append(cantidades.grupo,guardar,nota);
                 }
                 item.append(linea);
             }
@@ -492,7 +546,7 @@
         const visibles=tareas.filter(t=>(!localiza||upper(ops.get(t.idAsignacion)?.localiza??t.localiza)===localiza)&&(!codigo||upper(t.articulo)===codigo));
         $('tituloResultadoLocal').textContent=tareas.filter(x=>x.completa||ops.get(x.idAsignacion)?.estado==='sincronizado').length+
             ' / '+tareas.length+' reconteos confirmados · '+visibles.length+' resultados';
-        mensaje('mensajeConsultaLocal','Reconteo ciego: digite cajas, confirme la cantidad final y presione Enter para guardar. Ordenado por localización.','ok');
+        mensaje('mensajeConsultaLocal','Reconteo ciego: digite cajas y unidades sueltas. Enter en unidades sueltas guarda el total calculado. Ordenado por localización.','ok');
         for(const tarea of visibles){
             const op=ops.get(tarea.idAsignacion), completa=tarea.completa||op?.estado==='sincronizado';
             const item=document.createElement('div');item.className='consulta-item';
@@ -520,39 +574,24 @@
                     ubicacion.dataset.reconteoLocaliza=tarea.idAsignacion;
                     form.append(label,ubicacion);
                 }
-                const camposCantidad=document.createElement('div');camposCantidad.className='reconteo-cantidades';
-                const campoCajas=document.createElement('div'),campoFinal=document.createElement('div');
-                const labelCajas=document.createElement('label');labelCajas.textContent='Cantidad (cajas)';
-                const cajas=document.createElement('input');cajas.inputMode='decimal';cajas.enterKeyHint='next';cajas.className='form-control';
-                cajas.setAttribute('aria-label','Cajas de '+tarea.articulo+' en '+tarea.localiza);
+                const cantidades=crearCamposCantidades(multiplo,op);
+                const {grupo:camposCantidad,cajas,sueltas,total:entrada}=cantidades;
                 cajas.dataset.reconteoCajas=tarea.idAsignacion;
-                cajas.placeholder='Digite cajas';cajas.value=op?.cajas??'';
-                const etiqueta=document.createElement('label');etiqueta.textContent='Cantidad final (unidades)';
-                const entrada=document.createElement('input');entrada.inputMode='decimal';entrada.enterKeyHint='done';entrada.className='form-control';
-                entrada.setAttribute('aria-label','Cantidad final de '+tarea.articulo+' en '+tarea.localiza);
+                sueltas.dataset.reconteoSueltas=tarea.idAsignacion;
                 entrada.dataset.reconteoId=tarea.idAsignacion;
-                entrada.placeholder='Cantidad final';entrada.value=op?.cantidad??'';
-                campoCajas.append(labelCajas,cajas);campoFinal.append(etiqueta,entrada);
-                camposCantidad.append(campoCajas,campoFinal);
+                cajas.enterKeyHint='next';sueltas.enterKeyHint='done';
                 const boton=document.createElement('button');boton.type='submit';boton.className='boton principal pequeno';boton.textContent='Guardar reconteo';
                 const nota=document.createElement('small');nota.textContent=op?op.estado+' · '+(op.ultimoError||'Pendiente de enviar'):'Diferencia asignada';
                 const bloqueado=op&&['incierto','conflicto'].includes(op.estado);
-                entrada.disabled=!!bloqueado;cajas.disabled=!!bloqueado;boton.disabled=!!bloqueado;
+                entrada.disabled=!!bloqueado;cajas.disabled=!!bloqueado;sueltas.disabled=!!bloqueado;boton.disabled=!!bloqueado;
                 if(ubicacion){ubicacion.disabled=!!bloqueado;ubicacion.addEventListener('keydown',e=>{
                     if(e.key==='Enter'||e.keyCode===13){e.preventDefault();cajas.focus();}
                 });}
                 const clave=snapshot.clave;
                 let guardandoFila=false;
-                function calcularFinal(){
-                    const valor=cajas.value.trim().replace(',','.');
-                    if(!cantidadValida(valor))throw new Error('Ingrese una cantidad de cajas válida (máximo 4 decimales).');
-                    if(multiplo==null)throw new Error('Preparación sin múltiplo de caja. Sincronice pendientes y descargue nuevamente la toma; o indique las unidades directamente dejando cajas vacío.');
-                    cajas.value=valor;
-                    entrada.value=multiplicarCajas(valor,multiplo);
-                }
                 const guardar=async()=>{
                     if(guardandoFila||bloqueado||bloquearCambioToma()||snapshot?.clave!==clave)return;
-                    let cantidad, cantidadCajas, locEncontrada='';
+                    let cantidad, cantidadCajas, cantidadSueltas, locEncontrada='';
                     try{
                         if(ubicacion){
                             locEncontrada=upper(ubicacion.value);
@@ -561,15 +600,13 @@
                             }
                         }
                         cantidadCajas=cajas.value.trim().replace(',','.');
-                        if(cantidadCajas&&!cantidadValida(cantidadCajas))throw new Error('Cantidad de cajas inválida.');
-                        if(!entrada.value.trim())calcularFinal();
-                        cantidad=entrada.value.trim().replace(',','.');
-                        if(!cantidadValida(cantidad)||Number(cantidad)>=10000000000)throw new Error('Cantidad final inválida.');
+                        cantidadSueltas=sueltas.value.trim().replace(',','.');
+                        cantidad=cantidades.calcular();
                     }catch(e){nota.textContent=e.message;return;}
-                    guardandoFila=true;guardandoLocal=true;boton.disabled=true;entrada.readOnly=true;cajas.readOnly=true;
+                    guardandoFila=true;guardandoLocal=true;boton.disabled=true;cajas.readOnly=true;sueltas.readOnly=true;
                     if(ubicacion)ubicacion.readOnly=true;
                     try{
-                        await DB.guardarReconteo(clave,tarea.idAsignacion,cantidad,cantidadCajas,locEncontrada);
+                        await DB.guardarReconteo(clave,tarea.idAsignacion,cantidad,cantidadCajas,locEncontrada,cantidadSueltas);
                         // Actualiza el listado solo tras confirmar la escritura en IndexedDB.
                         await refrescarFilas();
                         if(snapshot?.clave===clave&&!$('pasoConsulta').hidden){
@@ -581,39 +618,29 @@
                             const destino=campos.find(c=>c.dataset.reconteoCajas===(siguiente?.idAsignacion||tarea.idAsignacion));
                             if(destino) enfocarReconteo([...lista.querySelectorAll('input[data-reconteo-localiza]')].find(c=>c.dataset.reconteoLocaliza===destino.dataset.reconteoCajas)||destino);
                         }
-                    }catch(e){nota.textContent=e.message;entrada.focus();}
-                    finally{guardandoFila=false;guardandoLocal=false;boton.disabled=!!bloqueado;entrada.readOnly=false;cajas.readOnly=false;if(ubicacion)ubicacion.readOnly=false;}
+                    }catch(e){nota.textContent=e.message;sueltas.focus();}
+                    finally{guardandoFila=false;guardandoLocal=false;boton.disabled=!!bloqueado;cajas.readOnly=false;sueltas.readOnly=false;if(ubicacion)ubicacion.readOnly=false;}
                 };
                 // El submit cubre el botón y la acción IME del teclado Android.
                 // Enter físico también entra por la misma rutina, una sola vez.
                 const esEnter=e=>e.key==='Enter'||e.code==='NumpadEnter'||e.keyCode===13;
-                const pasarAFinal=()=>{
+                const pasarASueltas=()=>{
                     if(bloqueado||guardandoFila)return;
-                    try{
-                        if(cajas.value.trim())calcularFinal();
-                        enfocarReconteo(entrada);
-                    }catch(e){nota.textContent=e.message;cajas.focus();}
-                };
-                cajas.addEventListener('input',()=>{
-                    // Cambiar cajas invalida la cantidad anterior; recalcular
-                    // con la misma rutina que la captura normal.
-                    entrada.value='';
-                    if(cajas.value.trim()){
-                        try{calcularFinal();nota.textContent='Cantidad final calculada; puede ajustarla.';}
-                        catch(e){nota.textContent=e.message;}
+                    if(cajas.value.trim()&&!cantidadValida(cajas.value)){
+                        nota.textContent='Cantidad de cajas inválida.';cajas.focus();return;
                     }
-                });
+                    enfocarReconteo(sueltas);
+                };
                 cajas.addEventListener('keydown',e=>{
-                    if(esEnter(e)){e.preventDefault();if(!e.repeat&&!e.isComposing)pasarAFinal();}
+                    if(esEnter(e)){e.preventDefault();if(!e.repeat&&!e.isComposing)pasarASueltas();}
                 });
                 form.addEventListener('submit',e=>{
                     e.preventDefault();
-                    if(document.activeElement===cajas)pasarAFinal();else void guardar();
+                    if(document.activeElement===ubicacion){enfocarReconteo(cajas);return;}
+                    if(document.activeElement===cajas)pasarASueltas();else void guardar();
                 });
-                entrada.addEventListener('keydown',e=>{
-                    if(e.key==='Enter'||e.code==='NumpadEnter'||e.keyCode===13){
-                        e.preventDefault();if(!e.repeat&&!e.isComposing)void guardar();
-                    }
+                for(const campo of [sueltas,entrada])campo.addEventListener('keydown',e=>{
+                    if(esEnter(e)){e.preventDefault();if(!e.repeat&&!e.isComposing)void guardar();}
                 });
                 form.append(meta,camposCantidad,boton,nota);item.append(form);
             }
@@ -756,7 +783,7 @@
     // Enter, Tab, clic y Guardar deben respetar localización -> artículo ->
     // cantidad -> origen -> batch; los catálogos ya están descargados y nunca
     // se consulta Oracle durante la captura.
-    const pasosCaptura = ['localiza','codigo','cantidad','cantidadFinal','batch'];
+    const pasosCaptura = ['localiza','codigo','cantidad','unidadesSueltas','batch'];
     function marcarCampo(id, texto = '', fallo = false) {
         const campo = $(id);
         campo.classList.toggle('campo-invalido', fallo);
@@ -787,7 +814,7 @@
         cuadroVista = 0;
     }
     function esCampoReconteo(campo) {
-        return !!campo?.matches?.('input[data-reconteo-cajas], input[data-reconteo-id]');
+        return !!campo?.matches?.('input[data-reconteo-cajas], input[data-reconteo-sueltas], input[data-reconteo-id], input[data-reconteo-localiza]');
     }
     function campoCapturaActivo(campo) {
         if (!campo || document.activeElement !== campo || !campo.isConnected ||
@@ -911,25 +938,23 @@
         return { articulo, articuloKey, referencia, modo, cantidadCodigo };
     }
     function validarCantidad() {
-        const { articulo,cantidadCodigo } = validarArticulo();
-        const cantidad = $('cantidad').value.trim() || cantidadCodigo.trim();
-        // Edición de un conteo pendiente: la cantidad almacenada ya es final.
-        if(!cantidad && cantidadValida($('cantidadFinal').value)) return '';
-        if (!cantidadValida(cantidad)) throw new Error('Ingrese una cantidad de cajas válida (máximo 4 decimales).');
-        $('cantidad').value = cantidad.replace(',','.');
-        if (!$('cantidadFinal').value.trim()) {
-            if(articulo.multiploCaja==null)throw new Error('Preparación anterior sin múltiplo de caja. Sincronice pendientes y descargue nuevamente la toma.');
-            $('cantidadFinal').value=multiplicarCajas($('cantidad').value,articulo.multiploCaja);
-        }
-        return $('cantidad').value;
+        validarArticulo();
+        const valor=$('cantidad').value.trim().replace(',','.');
+        if(valor&&!cantidadValida(valor))throw new Error('Ingrese una cantidad de cajas válida (máximo 4 decimales).');
+        $('cantidad').value=valor;
+        return valor;
     }
     function validarCantidadFinal() {
-        validarCantidad();
-        const valor=$('cantidadFinal').value.trim();
-        if(!cantidadValida(valor)||Number(valor.replace(',','.'))>=10000000000)
-            throw new Error('Ingrese una cantidad final válida (máximo 4 decimales).');
-        $('cantidadFinal').value=valor.replace(',','.');
-        return $('cantidadFinal').value;
+        const {articulo}=validarArticulo();
+        const cajas=validarCantidad(),sueltas=$('unidadesSueltas').value.trim().replace(',','.');
+        $('cantidadFinal').value='';
+        const total=calcularCantidadTotal(cajas,sueltas,articulo.multiploCaja);
+        $('unidadesSueltas').value=sueltas;
+        $('cantidadFinal').value=total;
+        return total;
+    }
+    function actualizarCantidadCaptura(){
+        try{validarCantidadFinal();}catch{$('cantidadFinal').value='';}
     }
     function validarBatch() {
         const { referencia, modo } = validarArticulo();
@@ -954,8 +979,10 @@
                     if (articuloPrecargado!==key) {
                         articuloPrecargado=key;
                         const pendiente=filas.find(f=>f.tipoOperacion!=='CORRECCION'&&filaKey(f.localiza,f.codigoArticulo)===key&&['pendiente','error'].includes(f.estado));
-                        if(pendiente) { $('cantidad').value=''; $('cantidadFinal').value=pendiente.cantidad; }
-                        else if(dato.cantidadCodigo) $('cantidad').value=dato.cantidadCodigo;
+                        if(pendiente) {
+                            const guardadas=cantidadesGuardadas(pendiente,dato.articulo.multiploCaja);
+                            $('cantidad').value=guardadas.cajas;$('unidadesSueltas').value=guardadas.sueltas;$('cantidadFinal').value=guardadas.total;
+                        }else if(dato.cantidadCodigo){$('cantidad').value=dato.cantidadCodigo;actualizarCantidadCaptura();}
                         const ref=pendiente||(dato.modo!=='1'?dato.referencia:null);
                         if(ref) $('batch').value=ref.batch??'';
                     }
@@ -981,7 +1008,7 @@
         return {
             secuencia:snapshot.secuencia, modo,
             localiza:upper($('localiza').value), codigoArticulo:articuloKey,
-            cantidad:validarCantidadFinal(), origen:'18',
+            cantidad:validarCantidadFinal(), cajas:$('cantidad').value, unidadesSueltas:$('unidadesSueltas').value, origen:'18',
             batch:validarBatch()
         };
     }
@@ -1005,7 +1032,7 @@
             await refrescarFilas();
             mensaje('mensajeCaptura','Guardado LOCALMENTE: '+row.codigoArticulo+' = '+row.cantidad,'ok');
             articuloPrecargado='';
-            $('codigo').value=''; $('cantidad').value=''; $('batch').value='';
+            $('codigo').value=''; $('cantidad').value=''; $('unidadesSueltas').value=''; $('batch').value='';
             $('cantidadFinal').value=''; $('descripcionArticulo').textContent = 'Escanee un artículo o código de barras.';
             $('metaArticuloLocal').textContent='';
             $('labelBatchLocal').textContent='Batch (opcional)';
@@ -1194,11 +1221,11 @@
     }
     $('batch').addEventListener('change',programarAutoGuardadoLocal);
     $('batch').addEventListener('blur',programarAutoGuardadoLocal);
-    for(const id of ['localiza','codigo','cantidad','cantidadFinal','batch']) $(id).addEventListener('input',()=>{
+    for(const id of ['localiza','codigo','cantidad','unidadesSueltas','batch']) $(id).addEventListener('input',()=>{
         clearTimeout(temporizadorLocal); temporizadorLocal=null;
-        if(id==='cantidad') $('cantidadFinal').value='';
+        if(id==='cantidad'||id==='unidadesSueltas') actualizarCantidadCaptura();
         if(id==='localiza'||id==='codigo') {
-            if(articuloPrecargado) { $('cantidad').value=''; $('cantidadFinal').value=''; $('batch').value=''; }
+            if(articuloPrecargado) { $('cantidad').value=''; $('unidadesSueltas').value=''; $('cantidadFinal').value=''; $('batch').value=''; }
             articuloPrecargado='';
         }
     });
@@ -1214,13 +1241,13 @@
             if (event.key !== 'Enter' && (event.key !== 'Tab' || event.shiftKey)) return;
             event.preventDefault();
             event.stopPropagation();
-            if(id==='cantidad'&&$('cantidad').value.trim()) $('cantidadFinal').value='';
+            if(id==='cantidad') actualizarCantidadCaptura();
             if (!validarHasta(i)) return;
             if (i === pasosCaptura.length - 1) {
                 $('formCaptura').requestSubmit();
             } else {
                 enfocarCampo(pasosCaptura[i+1]);
-                if(id==='cantidad') $('cantidadFinal').select();
+                if(id==='cantidad') $('unidadesSueltas').select();
             }
         });
         $(id).addEventListener('input', () => {
