@@ -501,7 +501,13 @@ WHERE SECUENCIA = :secuencia AND TRIM(COD_CIA) = :cia FOR UPDATE WAIT 20";
             hoja.Cell(i,1).Value=modo == "4"
                 ? CodigoExportadoFinal(fila.Codigo, fila.TipoInventario) : CodigoExportado(fila.Codigo);
             hoja.Cell(i,2).Value=fila.Descripcion;
-            hoja.Cell(i,3).Value=(double)cantidad.Value;
+            var celdaCantidad = hoja.Cell(i,3);
+            celdaCantidad.Value=(double)cantidad.Value;
+            // En totales finales, los enteros no llevan separador decimal.
+            // Las cantidades fraccionarias conservan hasta cuatro decimales.
+            if (modo == "4")
+                celdaCantidad.Style.NumberFormat.Format =
+                    cantidad.Value == decimal.Truncate(cantidad.Value) ? "0" : "0.####";
             hoja.Cell(i,4).Value=fila.Medida;
             i++;
         }
