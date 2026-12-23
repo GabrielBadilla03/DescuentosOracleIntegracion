@@ -537,12 +537,16 @@
                             <button id="btnActualizarReparto" class="btn btn-outline-secondary btn-sm" type="button">Actualizar reparto</button>
                         </div>
                     </div>
-                    <p class="small text-muted mt-2 mb-1">Agregue los usuarios que realizarán la revisión. Después de cargar la verificación (si aplica), genere un reparto equilibrado que incluye conteos pendientes y artículos sin localizar. Si faltan T1 y T2, complete primero T1 y genere otra ronda para T2. Solo participan los usuarios agregados; no se asignan líneas a sus autores. Si un participante originó el 30% o más de las diferencias, se mostrará una advertencia.</p>
+                    <p class="small text-muted mt-2 mb-1">Cada artículo queda a cargo de una sola persona para todas sus ubicaciones pendientes.
+                        Se equilibra la carga por líneas, incluidas las completadas. Se elige a alguien que no haya contado el artículo.
+                        Si todos los seleccionados lo contaron, uno de ellos recibe el artículo completo.</p>
+                    <p class="small text-muted mb-1">Cargue la verificación si corresponde. El reparto incluye artículos por localizar.
+                        Si faltan T1 y T2, complete T1 y genere otra ronda para T2. El sistema avisa si un participante originó el 30% o más de las diferencias.</p>
                     <div id="alertaReparto" role="status" class="small"></div>
                      <div id="alertasUsuariosSeleccionados" class="alert alert-warning py-2 mt-2" role="alert" hidden></div>
                     <div class="table-responsive mt-2">
                         <table class="table table-sm align-middle">
-                            <thead><tr><th>Usuario</th><th>Descripción</th><th>Origen de diferencias</th><th>Asignadas</th><th>Completadas</th><th>Acción</th></tr></thead>
+                            <thead><tr><th>Usuario</th><th>Descripción</th><th>Origen de diferencias</th><th>Artículos pendientes</th><th>Líneas asignadas</th><th>Líneas completadas</th><th>Acción</th></tr></thead>
                             <tbody id="usuariosReparto"></tbody>
                         </table>
                     </div>
@@ -1266,6 +1270,7 @@
             tr.insertCell().textContent=u.codigo;
             tr.insertCell().textContent=u.descripcion;
             mostrarOrigenUsuarioReparto(tr,estad.get(claveUsuarioReparto(u.codigo)));
+            tr.insertCell().textContent=u.articulosPendientes??0;
             tr.insertCell().textContent=u.asignadas??0;
             tr.insertCell().textContent=u.completas??0;
             const quitar=document.createElement('button');quitar.type='button';
@@ -1278,7 +1283,7 @@
             tr.insertCell().append(quitar);
         }
         if(!usuariosElegidosReparto.size){
-            const td=tbody.insertRow().insertCell();td.colSpan=6;td.className='text-center text-muted py-3';
+            const td=tbody.insertRow().insertCell();td.colSpan=7;td.className='text-center text-muted py-3';
             td.textContent='No hay usuarios agregados. Pulse Agregar usuario.';
         }
         porId('cantidadUsuariosReparto').textContent=usuariosElegidosReparto.size+' usuarios agregados'+
@@ -1387,9 +1392,9 @@
         if(generar){
             const elegidos=new Set(usuarios.map(x=>String(x).trim().toUpperCase()));
             const alertas=(repartoActual?.estadisticas||[]).filter(x=>x.alerta&&elegidos.has(x.usuario));
-            if(!confirm('¿Generar/reemplazar el reparto pendiente? Se conservan los reconteos completados.'+
+            if(!confirm('¿Asignar todas las ubicaciones pendientes de cada artículo a una sola persona? Se conservan los reconteos completados. Si todos los seleccionados contaron un artículo, uno de ellos lo revisará.'+
                 (alertas.length?' Advertencia: '+alertas.map(x=>x.usuario+' '+x.porcentaje+'%').join(', ')+' concentran muchas diferencias.':'')+
-                ' Los usuarios deberán descargar nuevamente la toma.'))return;
+                ' Sincronice las capturas antes de reemplazar el reparto. Después, los usuarios deberán descargar nuevamente la toma.'))return;
         }
         const secuencia=secuenciaConsulta, body=new FormData();
         body.append('__RequestVerificationToken',token);body.append('secuencia',String(secuencia));
