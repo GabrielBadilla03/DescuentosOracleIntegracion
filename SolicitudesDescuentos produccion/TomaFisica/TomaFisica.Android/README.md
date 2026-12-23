@@ -41,7 +41,7 @@ keytool -genkeypair -v -keystore "C:\Servicios\TomaFisica-release.jks" -alias to
 
 Configure en el entorno del proceso TOMA_KEYSTORE (ruta absoluta), TOMA_STORE_PASSWORD, TOMA_KEY_ALIAS y TOMA_KEY_PASSWORD. No guardar contraseñas ni claves en Git. Ejecute:
 ```powershell
-& .\TomaFisica.Android\Publicar-Android.ps1 -Release -VersionApp 1.0.0 -CodigoVersion 1 -Destino "C:\Servicios\TomaFis_Descargas\tomafisica.apk"
+& .\TomaFisica.Android\Publicar-Android.ps1 -Release -Destino "C:\Servicios\TomaFis_Descargas\tomafisica.apk"
 ```
 
 Suba ese APK al directorio configurado en TomaFisica:DescargaAndroid del appsettings web. La descarga requiere sesión IIS, igual que el ZIP Windows. No distribuya el APK debug como versión de producción. Para cada actualización, aumente CodigoVersion y firme con la MISMA clave; no desinstale la aplicación si hay conteos pendientes. Si una prueba debug usa una firma diferente a release, respalde los datos antes de migrar.
@@ -60,3 +60,11 @@ No hay conexión a Oracle desde Android. La base IndexedDB reside en el perfil p
 
 ## Escaneo por cámara (1.1.0)
 Los botones Escanear aparecen únicamente en Android (captura de localización, artículo y batch, y filtros de consulta). CameraX y ML Kit con modelo incluido funcionan sin red. Conceda el permiso de cámara al primer uso; denegarlo no impide digitar o usar Scan Wedge. Encuadre un solo código, active la linterna si hace falta o cancele sin cambiar el campo. Al leer, se reutiliza Enter: localización/artículo avanzan tras validar, batch confirma el conteo si los datos anteriores son válidos y los filtros consultan. Pruebe en modo avión, permiso denegado, códigos con ceros iniciales, varios códigos en vista, cancelación y actualización sin borrar datos. Para distribución aumente versionCode si la versión instalada ya tiene un código igual o superior y use la misma firma.
+
+## Reconteos en Android 1.4.3 (código 15)
+
+Al descargar una toma con reparto se abre **Sin cantidad**. Enter en cajas pasa a unidades sueltas. Enter en unidades sueltas o el botón **Guardar reconteo** pasa la línea a **Con cantidad** al terminar de guardarla en el dispositivo, incluso si el total es cero. Si falla el guardado, la línea sigue visible. Los dos contadores respetan la búsqueda de artículo, código de barras y localización. **Limpiar** restablece la búsqueda y vuelve a **Sin cantidad**.
+
+**Con cantidad** incluye los registros locales pendientes de enviar y los confirmados. Las incidencias de envío se revisan en **Enviar**. Al volver a descargar, las líneas confirmadas muestran su estado y quedan bloqueadas. La descarga no incluye el valor del reconteo confirmado.
+
+La actualización solo requiere instalar la APK firmada con la clave habitual. Las pruebas de clasificación y cantidades se ejecutan desde TomaFisica con `node --test tests/reconteos-android.test.cjs tests/cantidades.test.cjs`.

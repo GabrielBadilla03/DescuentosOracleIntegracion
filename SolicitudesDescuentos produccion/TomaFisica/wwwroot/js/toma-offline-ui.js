@@ -84,6 +84,7 @@
     }
     const filaKey = (l,a) => upper(l) + '|' + upper(a);
     let snapshot = null, preparando = false, sincronizando = false, filas = [];
+    let verConCantidad = false;
     let preparaciones = [], guardandoLocal = false, temporizadorLocal = null, articuloPrecargado = '';
     let escaneandoCamara = false, guardandoCodigo = false;
     const selectoresPreparados = [ ['preparacion','consecutivoPreparada','buscarTomaPreparada','mensajeTomaPreparada'],
@@ -195,6 +196,7 @@
         $('guardar').disabled=true;$('formCaptura').hidden=true;
         $('avisoReconteoCaptura').hidden=true;
         document.documentElement.classList.remove('reconteo-ciego');
+        if(esAndroid) $('filtrosReconteo').hidden=true;
         $('listaConsultaLocal').replaceChildren();$('tituloResultadoLocal').textContent='';
         $('ultimosLista').replaceChildren();$('registros').replaceChildren();
         $('datosToma').textContent='';$('resumen').textContent='';$('pendientes').textContent='0 pendientes';
@@ -253,6 +255,10 @@
             $('formCaptura').hidden = !!snapshot.reconteoCiego;
             $('avisoReconteoCaptura').hidden = !snapshot.reconteoCiego;
             document.documentElement.classList.toggle('reconteo-ciego',!!snapshot.reconteoCiego);
+            if(esAndroid){
+                verConCantidad=false;
+                $('filtrosReconteo').hidden=!snapshot.reconteoCiego;
+            }
             $('formCaptura').reset();
             try { $('localiza').value=locAnterior||localStorage.getItem('toma-localiza:'+key)||''; }
             catch { $('localiza').value=locAnterior; }
@@ -540,13 +546,53 @@
         }
         if(diferencias.length>200) $('tituloResultadoLocal').textContent+=' · Primeros 200, filtre por artículo o localización.';
     }
+    function separarReconteos(tareas,ops){
+        const sinCantidad=[], conCantidad=[];
+        let porRevisar=0;
+        for(const tarea of tareas){
+            const op=ops.get(tarea.idAsignacion);
+            // Una operación local ya guardada cuenta incluso con cero unidades.
+            // Al descargar de nuevo solo queda la marca de confirmación del servidor.
+            if(tarea.completa || op) conCantidad.push(tarea);
+            else sinCantidad.push(tarea);
+            if(op && ['error','conflicto','incierto'].includes(op.estado)) porRevisar++;
+        }
+        return {sinCantidad,conCantidad,porRevisar};
+    }
+    function actualizarFiltrosReconteo(sinCantidad,conCantidad){
+        const sin=$('sinCantidadReconteo'), con=$('conCantidadReconteo');
+        sin.setAttribute('aria-pressed',String(!verConCantidad));
+        con.setAttribute('aria-pressed',String(verConCantidad));
+        sin.querySelector('span').textContent=sinCantidad;
+        con.querySelector('span').textContent=conCantidad;
+    }
     function mostrarReconteosAsignados(lista,localiza,codigo){
         const tareas=ordenarReconteos(snapshot.asignaciones||[]);
         const ops=new Map(filas.filter(x=>x.tipoOperacion==='RECONTEO').map(x=>[x.idAsignacion,x]));
-        const visibles=tareas.filter(t=>(!localiza||upper(ops.get(t.idAsignacion)?.localiza??t.localiza)===localiza)&&(!codigo||upper(t.articulo)===codigo));
+        const coincidencias=tareas.filter(t=>(!localiza||upper(ops.get(t.idAsignacion)?.localiza??t.localiza)===localiza)&&(!codigo||upper(t.articulo)===codigo));
+        let visibles=coincidencias;
+        let aviso='';
+        if(esAndroid){
+            const {sinCantidad,conCantidad,porRevisar}=separarReconteos(coincidencias,ops);
+            visibles=verConCantidad?conCantidad:sinCantidad;
+            actualizarFiltrosReconteo(sinCantidad.length,conCantidad.length);
+            if(porRevisar) aviso=' · Por revisar en Con cantidad ('+porRevisar+')';
+            if(!visibles.length){
+                const vacio=document.createElement('p');
+                vacio.className='nota';
+                vacio.textContent=!coincidencias.length?
+                    (tareas.length?'No hay coincidencias con la búsqueda.':'No hay reconteos asignados.'):
+                    verConCantidad?'Todavía no hay cantidades guardadas.':
+                    'Todas las líneas de esta consulta tienen cantidad. Podés revisar la sincronización en Enviar.';
+                lista.append(vacio);
+            }
+        }
         $('tituloResultadoLocal').textContent=tareas.filter(x=>x.completa||ops.get(x.idAsignacion)?.estado==='sincronizado').length+
-            ' / '+tareas.length+' reconteos confirmados · '+visibles.length+' resultados';
-        mensaje('mensajeConsultaLocal','Reconteo ciego: digite cajas y unidades sueltas. Enter en unidades sueltas guarda el total calculado. Ordenado por localización.','ok');
+            ' / '+tareas.length+' reconteos confirmados · '+visibles.length+' resultados'+aviso;
+        mensaje('mensajeConsultaLocal',esAndroid?(verConCantidad?
+            'Reconteos guardados en el dispositivo o confirmados por el servidor.':
+            'Presioná Enter en unidades sueltas para guardar y avanzar.') :
+            'Reconteo ciego: digite cajas y unidades sueltas. Enter en unidades sueltas guarda el total calculado. Ordenado por localización.','ok');
         for(const tarea of visibles){
             const op=ops.get(tarea.idAsignacion), completa=tarea.completa||op?.estado==='sincronizado';
             const item=document.createElement('div');item.className='consulta-item';
@@ -615,7 +661,9 @@
                             const pendientes=new Set(filas.filter(x=>x.tipoOperacion==='RECONTEO').map(x=>x.idAsignacion));
                             const campos=[...lista.querySelectorAll('input[data-reconteo-cajas]')];
                             const siguiente=visibles.slice(indice+1).find(t=>!t.completa&&!pendientes.has(t.idAsignacion)&&campos.some(c=>c.dataset.reconteoCajas===t.idAsignacion&&!c.disabled));
-                            const destino=campos.find(c=>c.dataset.reconteoCajas===(siguiente?.idAsignacion||tarea.idAsignacion));
+                            // Tras quitar la última línea visible, retomar la primera que falte.
+                            const destino=campos.find(c=>c.dataset.reconteoCajas===(siguiente?.idAsignacion||tarea.idAsignacion))
+                                ?? (esAndroid&&!verConCantidad?campos.find(c=>!c.disabled):null);
                             if(destino) enfocarReconteo([...lista.querySelectorAll('input[data-reconteo-localiza]')].find(c=>c.dataset.reconteoLocaliza===destino.dataset.reconteoCajas)||destino);
                         }
                     }catch(e){nota.textContent=e.message;sueltas.focus();}
@@ -666,6 +714,7 @@
             if (localiza) validarFormatoLocalizacion(localiza);
             if (codigo && !articulos.has(codigo)) throw new Error('El artículo o código de barras no existe en el catálogo descargado.');
         } catch(e) {
+            if(esAndroid && snapshot.reconteoCiego) actualizarFiltrosReconteo(0,0);
             mensaje('mensajeConsultaLocal',e.message,'error');
             $('tituloResultadoLocal').textContent='';
             return;
@@ -1192,10 +1241,20 @@
     $('tabCapturar').addEventListener('click',()=>mostrarVentana('capturar'));
     $('tabConsultar').addEventListener('click',()=>mostrarVentana('consultar'));
     $('btnBuscarLocal').addEventListener('click',()=>{void consultarLocal();});
+    if(esAndroid){
+        for(const [id,conCantidad] of [['sinCantidadReconteo',false],['conCantidadReconteo',true]]){
+            $(id).addEventListener('click',()=>{
+                if(guardandoLocal || verConCantidad===conCantidad) return;
+                verConCantidad=conCantidad;
+                void consultarLocal();
+            });
+        }
+    }
     $('btnDiferenciasLocal').addEventListener('click',()=>{
         $('consultaEstado').value='diferencias';void consultarLocal();
     });
     $('btnLimpiarLocal').addEventListener('click',()=>{
+        verConCantidad=false;
         $('consultaLocaliza').value='';
         $('consultaCodigo').value='';
         $('consultaEstado').value='';
@@ -1204,6 +1263,10 @@
     for(const evento of ['tomafisica:sesion','tomafisica:sesion-recuperada'])
         document.addEventListener(evento,()=>{limpiarPreparacionVisible();void cargarPreparaciones();});
     document.addEventListener('tomafisica:preparada',e=>{
+        if(esAndroid && e.detail?.reconteoCiego && !e.detail.permanecer){
+            $('consultaLocaliza').value='';
+            $('consultaCodigo').value='';
+        }
         void cargarPreparaciones(e.detail?.clave || '');
     });
 
