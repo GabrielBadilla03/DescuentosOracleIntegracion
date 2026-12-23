@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Oracle.ManagedDataAccess.Client;
 using TomaFisica.ModelsTomaFis;
+using TomaFisica.Services;
 
 namespace TomaFisica.Controllers;
 
@@ -45,6 +46,27 @@ public partial class ConteoTomaFisicaController
                 localiza=RequiereLocalizar(x)&&!x.FECHA_CONTEO.HasValue?"":Normalizar(x.LOCALIZA_RESULTADO??x.LOCALIZA),
                 requiereLocalizacion=RequiereLocalizar(x)&&!x.FECHA_CONTEO.HasValue,
                 modo=x.MODO,completa=x.FECHA_CONTEO.HasValue}).ToList()});
+    }
+
+    // Solo se consulta el artículo completo si el asignado ya intervino en esta línea.
+    // Nunca aceptar una excepción declarada por el dispositivo.
+    private async Task<bool> TodosContaronAsync(INV_TOMA_DIF_ASIG tarea, string tipo, CancellationToken ct)
+    {
+        var codigo = Normalizar(tarea.COD_ARTICULO);
+        var activos = await _context.Set<INV_TOMA_USUARIO>().AsNoTracking()
+            .Where(x => x.SECUENCIA == tarea.SECUENCIA && x.ACTIVO == "S").Select(x => x.COD_USUARIO).ToListAsync(ct);
+        var filas = await _context.INV_DETTOMAFIs.AsNoTracking()
+            .Where(x => x.SECUENCIA == tarea.SECUENCIA && x.COD_LOTE == tarea.COD_LOTE &&
+                x.COD_ARTICULO.Trim().ToUpper() == codigo).ToListAsync(ct);
+        var auditoria = await _context.Set<AutorConteoAuditado>().AsNoTracking()
+            .Where(x => x.SECUENCIA == tarea.SECUENCIA && x.COD_ARTICULO.Trim().ToUpper() == codigo &&
+                (x.MODO == "1" || x.MODO == "2")).ToListAsync(ct);
+        var completas = await _context.Set<INV_TOMA_DIF_ASIG>().AsNoTracking()
+            .Where(x => x.SECUENCIA == tarea.SECUENCIA && x.COD_LOTE == tarea.COD_LOTE &&
+                x.COD_ARTICULO.Trim().ToUpper() == codigo && x.FECHA_CONTEO.HasValue).ToListAsync(ct);
+        var plan = RepartoPorArticulo.Preparar(filas, auditoria, completas, activos, Normalizar(tipo) is "2" or "3");
+        return plan.Articulos.Any(a => a.TodosContaron && a.Lineas.Any(l =>
+            l.Modo == tarea.MODO && Normalizar(l.Detalle.LOCALIZA) == Normalizar(tarea.LOCALIZA)));
     }
 
     private async Task<IActionResult> SincronizarReconteoCiegoAsync(OperacionConteoOffline op, string usuario,
@@ -89,20 +111,18 @@ public partial class ConteoTomaFisicaController
             var detalle=await _context.INV_DETTOMAFIs.SingleOrDefaultAsync(x=>x.SECUENCIA==op.Secuencia&&
                 x.COD_LOTE==tarea.COD_LOTE&&x.COD_ARTICULO==tarea.COD_ARTICULO&&x.LOCALIZA==tarea.LOCALIZA,ct);
             if(detalle==null||detalle.CONTEO1!=tarea.T1_ORIGINAL||detalle.CONTEO2!=tarea.T2_ORIGINAL||
-                detalle.CONTEO3!=tarea.T3_ORIGINAL||Normalizar(detalle.COD_USUARIO)!=Normalizar(tarea.USUARIO_ORIGINAL)||
-                Normalizar(detalle.COD_USUARIO)==Normalizar(usuario))
-                return Conflict(new {ok=false,mensaje="La línea original cambió o ya no es elegible. Consulte al administrador."});
+                detalle.CONTEO3!=tarea.T3_ORIGINAL||Normalizar(detalle.COD_USUARIO)!=Normalizar(tarea.USUARIO_ORIGINAL))
+                return Conflict(new {ok=false,mensaje="La línea original cambió. Consulte al administrador."});
             var user=Normalizar(usuario);
-            if(await _context.Set<AutorConteoAuditado>().AnyAsync(x=>x.SECUENCIA==op.Secuencia&&
-                x.COD_ARTICULO.Trim().ToUpper()==codigo&&x.LOCALIZA.Trim().ToUpper()==loc&&
-                x.USUARIO.Trim().ToUpper()==user&&(x.MODO=="1"||x.MODO=="2"),ct))
-                return Conflict(new {ok=false,mensaje="No puede recontar una línea que ya registró."});
-            var previos=await _context.Set<INV_TOMA_DIF_ASIG>().AsNoTracking()
-                .Where(x=>x.SECUENCIA==op.Secuencia&&x.COD_LOTE==tarea.COD_LOTE&&
-                    x.COD_ARTICULO.Trim().ToUpper()==codigo&&x.FECHA_CONTEO.HasValue&&
-                    x.COD_USUARIO.Trim().ToUpper()==user).ToListAsync(ct);
-            if(previos.Any(x=>Normalizar(x.LOCALIZA_RESULTADO??x.LOCALIZA)==loc))
-                return Conflict(new {ok=false,mensaje="No puede repetir una línea que ya contó en otra ronda."});
+            var esAutor = Normalizar(detalle.COD_USUARIO) == user ||
+                await _context.Set<AutorConteoAuditado>().AnyAsync(x=>x.SECUENCIA==op.Secuencia&&
+                    x.COD_ARTICULO.Trim().ToUpper()==codigo&&x.LOCALIZA.Trim().ToUpper()==loc&&
+                    x.USUARIO.Trim().ToUpper()==user&&(x.MODO=="1"||x.MODO=="2"),ct) ||
+                await _context.Set<INV_TOMA_DIF_ASIG>().AnyAsync(x=>x.SECUENCIA==op.Secuencia&&
+                    x.COD_LOTE==tarea.COD_LOTE&&x.COD_ARTICULO.Trim().ToUpper()==codigo&&x.FECHA_CONTEO.HasValue&&
+                    x.COD_USUARIO.Trim().ToUpper()==user&&(x.LOCALIZA_RESULTADO??x.LOCALIZA).Trim().ToUpper()==loc,ct);
+            if(esAutor && !await TodosContaronAsync(tarea,validacion.Toma!.TIPO,ct))
+                return Conflict(new {ok=false,mensaje="La línea es propia y hay participantes sin conteo del artículo o falta verificar el historial. Revise el reparto."});
             if(tarea.MODO=="2"&&!detalle.CONTEO1.HasValue)
                 return Conflict(new {ok=false,mensaje="Primero debe completarse Conteo 1."});
             var anterior=tarea.MODO=="1"?detalle.CONTEO1:detalle.CONTEO2;

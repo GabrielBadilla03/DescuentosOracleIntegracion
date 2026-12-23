@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Oracle.ManagedDataAccess.Client;
 using TomaFisica.ModelsTomaFis;
+using TomaFisica.Services;
 
 namespace TomaFisica.Controllers;
 
@@ -22,8 +23,7 @@ public partial class CrearTomaFisicaController
     // No exigir conteos para esas filas ni para las nuevas 999 de solo Excel.
     // Una cantidad presente (incluido cero) siempre identifica un registro físico.
     private static bool EsFilaFisica(string? localiza, decimal? conteo1, decimal? conteo2) =>
-        conteo1.HasValue || conteo2.HasValue ||
-        (Normalizar(localiza) != "001" && Normalizar(localiza) != LocalizacionSinRegistroExcel);
+        RepartoPorArticulo.EsFilaFisica(localiza, conteo1, conteo2);
 
     // El Excel no distribuye cantidades por ubicación. Guardar el total una vez
     // en un detalle existente, prefiriendo un registro físico y un orden estable.
