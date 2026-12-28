@@ -694,7 +694,8 @@
     const selecciones = new Map();
     let filtroUsuarioDif='', secuenciaFiltroUsuarioDif=0;
     const normalizarDif=v=>String(v??'').trim().toUpperCase();
-    let ordenDif={campo:'codigo',asc:true};
+    const ordenInicialDif={campo:'codigo',asc:true};
+    let ordenDif=ordenInicialDif;
     const coladorCodigoDif=new Intl.Collator('es',{numeric:true,sensitivity:'base'});
     function compararFilasDif(a,b,orden){
         const {campo,asc}=orden, direccion=asc?1:-1;
@@ -1132,7 +1133,7 @@
         porId('difHead3').hidden=!toma.requiereVerificacion;
         if ((ordenDif.campo==='conteo2'&&!toma.requiereConteo2) ||
             (ordenDif.campo==='verificacion'&&!toma.requiereVerificacion))
-            ordenDif={campo:'codigo',asc:true};
+            ordenDif=ordenInicialDif;
         pintarOrdenDif();
         porId('difHeadSeleccion').hidden=!puedeSeleccionar();
         porId('difHeadFinal').hidden=!puedeSeleccionar() && toma.estado!=='A';
@@ -1535,6 +1536,8 @@
         const secuencia=secuenciaConsulta, version=++versionDiferencias;
         const cuerpo=porId('filasDiferencias'), aviso=porId('mensajeDiferencias');
         diferenciasListas=false;
+        ordenDif=ordenInicialDif;
+        pintarOrdenDif();
         cuerpo.replaceChildren(); actualizarEstadoAplicacion(); mostrarMensaje(aviso,'Consultando diferencias...','info');
         try {
             const response=await fetch(urlDiferencias+'?secuencia='+encodeURIComponent(secuencia),{headers:{Accept:'application/json'},cache:'no-store'});
