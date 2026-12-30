@@ -121,8 +121,15 @@ public partial class ConteoTomaFisicaController
                 await _context.Set<INV_TOMA_DIF_ASIG>().AnyAsync(x=>x.SECUENCIA==op.Secuencia&&
                     x.COD_LOTE==tarea.COD_LOTE&&x.COD_ARTICULO.Trim().ToUpper()==codigo&&x.FECHA_CONTEO.HasValue&&
                     x.COD_USUARIO.Trim().ToUpper()==user&&(x.LOCALIZA_RESULTADO??x.LOCALIZA).Trim().ToUpper()==loc,ct);
-            if(esAutor && !await TodosContaronAsync(tarea,validacion.Toma!.TIPO,ct))
-                return Conflict(new {ok=false,mensaje="La línea es propia y hay participantes sin conteo del artículo o falta verificar el historial. Revise el reparto."});
+            // Temporal para recuperar los reconteos de la toma 2. El servidor ya comprobó
+            // la asignación pendiente, el participante activo y los datos originales.
+            var excepcionTemporal = false;
+            if (esAutor && !await TodosContaronAsync(tarea, validacion.Toma!.TIPO, ct))
+            {
+                excepcionTemporal = tarea.SECUENCIA == 2 && Normalizar(tarea.USUARIO_ORIGINAL) == user;
+                if (!excepcionTemporal)
+                    return Conflict(new {ok=false,mensaje="La línea es propia y hay participantes sin conteo del artículo o falta verificar el historial. Revise el reparto."});
+            }
             if(tarea.MODO=="2"&&!detalle.CONTEO1.HasValue)
                 return Conflict(new {ok=false,mensaje="Primero debe completarse Conteo 1."});
             var anterior=tarea.MODO=="1"?detalle.CONTEO1:detalle.CONTEO2;
@@ -158,6 +165,9 @@ public partial class ConteoTomaFisicaController
             // Conservar el usuario previo y el Excel; el nuevo autor queda en la asignación.
             tarea.CANTIDAD=cantidad;tarea.ID_OPERACION=envio;tarea.FECHA_CONTEO=DateTime.Now;
             await _context.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+            if (excepcionTemporal)
+                logger.LogWarning("Excepción temporal de reconteo propio confirmada en toma {Secuencia}, asignación {Asignacion}, operación {Operacion}, usuario {Usuario}, artículo {Articulo}, localización {Localiza}",
+                    tarea.SECUENCIA, id, envio, user, codigo, destino);
             return Json(new {ok=true,mensaje="Reconteo sincronizado correctamente."});
         }
         catch(OperationCanceledException){throw;}
