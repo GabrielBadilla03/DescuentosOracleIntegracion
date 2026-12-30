@@ -68,3 +68,11 @@ Al descargar una toma con reparto se abre **Sin cantidad**. Enter en cajas pasa 
 **Con cantidad** incluye los registros locales pendientes de enviar y los confirmados. Las incidencias de envío se revisan en **Enviar**. Al volver a descargar, las líneas confirmadas muestran su estado y quedan bloqueadas. La descarga no incluye el valor del reconteo confirmado.
 
 La actualización solo requiere instalar la APK firmada con la clave habitual. Las pruebas de clasificación y cantidades se ejecutan desde TomaFisica con `node --test tests/reconteos-android.test.cjs tests/cantidades.test.cjs`.
+
+## Reenvío manual en Android 1.4.4 (código 16)
+
+Actualice la instalación existente con la misma firma y el mismo servidor. Conserve los datos de la app y no desinstale. Se mantienen el paquete, el origen del WebView y la base local en versión 2. Antes de distribuir, pruebe la actualización en un equipo con registros de prueba en conflicto.
+
+Entre con el mismo usuario. Abra **Enviar** y pulse **Sincronizar con IIS**. La confirmación incluye los conflictos en el total. Se reenvían las capturas, correcciones y reconteos con su cantidad e identificadores guardados. Los confirmados se omiten. Si se repite el conflicto, puede volver a intentar en el siguiente envío manual. Sin confirmación del servidor, el registro queda incierto y se puede reenviar con el mismo identificador.
+
+Revise **Ver registros locales**. Evite descartar los datos o regenerar el reparto durante la recuperación. Un reintento no recupera una asignación cancelada ni cambia las reglas del servidor. La cola de Windows conserva su comportamiento anterior.

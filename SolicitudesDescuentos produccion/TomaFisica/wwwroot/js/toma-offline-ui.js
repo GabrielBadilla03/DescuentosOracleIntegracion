@@ -806,6 +806,7 @@
                 quitar.textContent='Descartar';
                 quitar.disabled = sincronizando;
                 quitar.addEventListener('click',async()=>{
+                    if (bloquearCambioToma()) return;
                     if (!confirm('¿Descartar definitivamente este conteo local? No se borrará nada de Oracle.')) return;
                     await DB.eliminarConteo(x.idOperacion);
                     await refrescarFilas();

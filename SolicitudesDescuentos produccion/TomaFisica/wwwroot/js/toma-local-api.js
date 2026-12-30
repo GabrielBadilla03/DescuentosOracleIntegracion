@@ -162,10 +162,12 @@ $('sincronizarIis').addEventListener('click',async()=>{
         aviso('Inicie sesión en IIS con el mismo usuario que preparó esta toma.',true);return;
     }
     const pendientes=(await DB.listarConteos(clave))
-        .filter(x=>['pendiente','incierto','error'].includes(x.estado));
+        .filter(DB.puedeEnviarConteo);
+    const reintentos=pendientes.filter(x=>x.estado==='conflicto').length;
     const codigosPendientes=preparada.reconteoCiego?[]:(await DB.listarCodigosIdentidad(preparada)).filter(x=>x.estado!=='sincronizado');
     if(!pendientes.length&&!codigosPendientes.length){aviso('No hay conteos ni códigos pendientes de sincronizar.');return;}
-    if(!confirm('¿Enviar '+pendientes.length+' conteos y '+codigosPendientes.length+' códigos de barras al servidor? Las correcciones explícitas actualizarán solo la cantidad física si el valor original no cambió.'))return;
+    const avisoConflictos=reintentos?' También se reintentarán los registros en conflicto ('+reintentos+') incluidos en el total.':'';
+    if(!confirm('¿Enviar '+pendientes.length+' conteos y '+codigosPendientes.length+' códigos de barras al servidor?'+avisoConflictos+' Las correcciones explícitas actualizarán solo la cantidad física si el valor original no cambió.'))return;
     let codOk=0,codError=0;
     for(const op of codigosPendientes){
         try{
@@ -224,7 +226,8 @@ $('sincronizarIis').addEventListener('click',async()=>{
             if(respuesta.ok && datos?.ok===true) {
                 await DB.actualizarEstado(op.idOperacion,'sincronizado',datos.mensaje||'Confirmado en Oracle.');
                 ok++;
-            } else if(respuesta.status===409 || respuesta.status===404) {
+            } else if(respuesta.status===409 || respuesta.status===404 ||
+                (respuesta.status===400 && pendiente.estado==='conflicto')) {
                 await DB.actualizarEstado(op.idOperacion,'conflicto',datos?.mensaje||'Conflicto: no se sobrescribe.');
                 conflictos++;
             } else if(respuesta.status===503 && datos?.codigo==='BLOQUEO_TEMPORAL') {
@@ -248,6 +251,7 @@ $('sincronizarIis').addEventListener('click',async()=>{
         document.dispatchEvent(new CustomEvent('tomafisica:preparada',{detail:{clave,permanecer:true}}));
         informarEnvio('Códigos: '+codOk+' confirmados. Conteos: '+ok+' confirmados, '+conflictos+' conflictos, '+
             errores+' errores, '+inciertos+' sin confirmar.'+
+            (conflictos && window.TomaAndroid ? '\nPuede reintentar los conflictos con Sincronizar con IIS después de revisar el motivo.' : '')+
             (detalleFallo ? '\nEnvío detenido: '+detalleFallo+
               '\nLos conteos no confirmados siguen guardados localmente. Corrija el servidor y reintente.' : ''),
             conflictos+errores+inciertos>0);

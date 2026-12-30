@@ -220,6 +220,13 @@
             throw e;
         }
     }
+    // El APK permite reenviar el mismo registro en conflicto sin desbloquear su edición.
+    // Esta regla se verifica al listar y también dentro de la transacción de envío.
+    function puedeEnviarConteo(row) {
+        return ['pendiente','error','incierto'].includes(row.estado) ||
+            (row.estado === 'conflicto' && !!window.TomaAndroid &&
+                window.location.origin === 'https://appassets.androidplatform.net');
+    }
     // Leer y congelar el movimiento en una sola transacción de IndexedDB.
     // No editar un payload cuyo envío puede haber sido recibido por Oracle.
     async function tomarParaEnvio(k,id) {
@@ -228,7 +235,7 @@
         const done = terminado(tx);
         const store = tx.objectStore('conteos');
         const row = await request(store.get(id));
-        if (!row || row.clave !== k || !['pendiente','error','incierto'].includes(row.estado)) {
+        if (!row || row.clave !== k || !puedeEnviarConteo(row)) {
             await done;
             return null;
         }
@@ -443,6 +450,6 @@
     window.TomaOfflineDB = {
         listarCodigosPendientes, guardarCodigoPendiente, eliminarCodigoPendiente, estadoCodigoPendiente, listarCodigosIdentidad,
         abrir, clave, guardarPreparacion, comprobarNuevaDescarga, listarPreparaciones, obtenerPreparacion,
-        listarConteos, guardarConteo, guardarCorreccion, guardarReconteo, marcarParaEnvio, tomarParaEnvio, actualizarEstado, eliminarConteo, restaurarRespaldo, aplicarResultado
+        listarConteos, guardarConteo, guardarCorreccion, guardarReconteo, marcarParaEnvio, puedeEnviarConteo, tomarParaEnvio, actualizarEstado, eliminarConteo, restaurarRespaldo, aplicarResultado
     };
 })();
